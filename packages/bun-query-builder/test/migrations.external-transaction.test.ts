@@ -46,3 +46,21 @@ test('standalone SQLite rebuilds retain their own transaction by default', () =>
   expect(sql).toContain('BEGIN;')
   expect(sql).toContain('COMMIT;')
 })
+
+test.each([
+  { empty: false, state: 'rows survive' },
+  { empty: true, state: 'all rows were deleted' },
+])('SQLite rebuilds preserve the last allocated id when $state', ({ empty }) => {
+  const previous = plan(['appearance'])
+  const next = plan(['appearance', 'usage'])
+  const db = new Database(':memory:')
+  try {
+    for (const sql of generateSqlFiles(previous).statements) db.exec(sql)
+    db.exec("INSERT INTO preferences (id, key) VALUES (4, 'appearance'), (150, 'appearance')")
+    db.exec(empty ? 'DELETE FROM preferences' : 'DELETE FROM preferences WHERE id = 150')
+    for (const sql of generateDiffOperations(previous, next).statements) db.exec(sql)
+    db.exec("INSERT INTO preferences (key) VALUES ('usage')")
+    expect(db.query('SELECT id FROM preferences ORDER BY id').all()).toEqual(empty ? [{ id: 151 }] : [{ id: 4 }, { id: 151 }])
+  }
+  finally { db.close() }
+})

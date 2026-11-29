@@ -228,6 +228,15 @@ export class SQLiteDriver implements DialectDriver {
       statements.push(`INSERT INTO ${q(tempName)} (${insertCols}) SELECT ${selectCols} FROM ${q(target.table)};`)
     }
 
+    if (target.columns.some(column => this.getAutoIncrementClause(column))) {
+      // Copying rows can only recover their greatest id. SQLite's sequence
+      // also remembers allocated ids whose rows were removed.
+      const oldSequence = `'${target.table.replaceAll("'", "''")}'`
+      const newSequence = `'${tempName.replaceAll("'", "''")}'`
+      statements.push(`INSERT INTO sqlite_sequence (name, seq) SELECT ${newSequence}, seq FROM sqlite_sequence WHERE name = ${oldSequence} AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = ${newSequence});`)
+      statements.push(`UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE((SELECT seq FROM sqlite_sequence WHERE name = ${oldSequence}), seq)) WHERE name = ${newSequence};`)
+    }
+
     statements.push(`DROP TABLE ${q(target.table)};`)
     statements.push(`ALTER TABLE ${q(tempName)} RENAME TO ${q(target.table)};`)
 
