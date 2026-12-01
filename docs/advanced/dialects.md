@@ -491,6 +491,7 @@ Yes. Changing `config` affects subsequently created queries. Prefer setting once
 - JSON operators `@>`, `->`, `->>` are available; we use operator mode by default
 - Shared lock syntax: `FOR SHARE`; row locking via `FOR UPDATE`
 - Random function: `RANDOM()`
+- Every connection runs in UTC (`TimeZone=UTC`, sent when it opens), whatever the server's own zone. A timestamp written without a zone, such as `2026-12-01T13:05:09.123`, is stored as that time in UTC, in `timestamp` and `timestamptz` columns alike. SQL that depends on the session zone, such as `now()::date`, sees UTC too
 
 ### Examples
 

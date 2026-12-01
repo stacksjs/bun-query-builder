@@ -969,12 +969,34 @@ export function resolveLibSQLTarget(dbConfig: DatabaseConfig = config.database a
  */
 export function networkConnectionTarget(connectionString: string = createConnectionString(config.dialect, config.database)): { url: string, options: Record<string, unknown> } {
   const poolOptions = resolvePoolOptions(config.database.pool)
+  const url = new URL(connectionString)
   // Bun lets PGDATABASE override even an explicit URL's database. Preserve
   // the target selected above as an explicit constructor option as well, so
   // multiple configured databases remain isolated in service environments.
-  const database = decodeURIComponent(new URL(connectionString).pathname.slice(1))
-  return { url: connectionString, options: { ...poolOptions, ...(database ? { database } : {}) } }
+  const database = decodeURIComponent(url.pathname.slice(1))
+  const postgres = url.protocol === 'postgres:' || url.protocol === 'postgresql:'
+  return {
+    url: connectionString,
+    options: {
+      ...poolOptions,
+      ...(database ? { database } : {}),
+      ...(postgres ? { connection: { ...POSTGRES_SESSION_PARAMETERS } } : {}),
+    },
+  }
 }
+
+/**
+ * The runtime parameters every Postgres connection opens with.
+ *
+ * `TimeZone: 'UTC'`, because a timestamp written without a zone
+ * (`2026-12-01T13:05:09.123`) is how a naive UTC value is spelled, and
+ * Postgres reads one going into a `timestamptz` column in the session's zone.
+ * That is the server's unless the client asks for another, so on a server set
+ * to Asia/Manila every such write was stored 8 hours early. Bun sends these
+ * when it opens each connection, so they hold on every pooled connection; a
+ * `SET` would reach only the one it ran on.
+ */
+const POSTGRES_SESSION_PARAMETERS = { TimeZone: 'UTC' } as const
 
 export function getBunSql(): SQL {
   const dialect = config.dialect
