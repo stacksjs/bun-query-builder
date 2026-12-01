@@ -1,3 +1,17 @@
+[Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.5...v0.6.6)
+
+## 🐛 Bug Fixes
+
+- **postgres**: open every connection in UTC ([b853003](https://github.com/stacksjs/bun-query-builder/commit/b853003)) _(by Glenn Michael Torregosa <gtorregosa@gmail.com>)_
+
+## 🔧 Chores
+
+- release v0.6.6 ([16f1304](https://github.com/stacksjs/bun-query-builder/commit/16f1304)) _(by Glenn Michael Torregosa <gtorregosa@gmail.com>)_
+
+## Contributors
+
+- _Glenn Michael Torregosa <gtorregosa@gmail.com>_
+
 [Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.4...v0.6.5)
 
 ## ✨ Features
