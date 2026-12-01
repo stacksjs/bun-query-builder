@@ -259,6 +259,12 @@ export interface QueryEvent {
   kind?: QueryKind
 }
 
+/** Event delivered when the ORM hydrates an existing database row into a model instance. */
+export interface ModelHydrateEvent {
+  model: string
+  table?: string
+}
+
 export interface QueryHooks {
   /** Called right before a query executes. */
   onQueryStart?: (event: QueryEvent) => void
@@ -266,6 +272,8 @@ export interface QueryHooks {
   onQueryEnd?: (event: QueryEvent & { durationMs: number, rowCount?: number }) => void
   /** Called after a query fails. */
   onQueryError?: (event: QueryEvent & { error: unknown, durationMs: number }) => void
+  /** Called when the ORM hydrates an existing database row into a model instance. */
+  onModelHydrate?: (event: ModelHydrateEvent) => void
   /** Optional tracer integration. Return an object with end() to finish a span. */
   startSpan?: (event: QueryEvent) => { end: (error?: unknown) => void }
   /**

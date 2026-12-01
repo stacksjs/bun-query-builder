@@ -29,7 +29,7 @@ import { resolve as resolvePath } from 'node:path'
 import { Database, type SQLQueryBindings } from 'bun:sqlite'
 import type { FactoryFaker } from './faker-compat'
 import type { PaginateOptions } from './client'
-import type { SupportedDialect } from './types'
+import type { QueryHooks, QueryKind, QueryParam, SupportedDialect } from './types'
 import type { InferRelationNames, RelationCardinality } from './type-inference'
 export type { InferRelationNames } from './type-inference'
 import { isNumericPlanType, normalizeAttributeType, sqliteAffinityFor } from './column-types'
@@ -820,6 +820,81 @@ export function extractInsertId(res: WriteResultLike | null | undefined): number
   return null
 }
 
+function inferOrmQueryKind(sql: string): QueryKind {
+  const head = sql.trimStart().slice(0, 8).toUpperCase()
+  if (head.startsWith('SELECT') || head.startsWith('WITH'))
+    return 'select'
+  if (head.startsWith('INSERT') || head.startsWith('REPLACE'))
+    return 'insert'
+  if (head.startsWith('UPDATE'))
+    return 'update'
+  if (head.startsWith('DELETE'))
+    return 'delete'
+  return 'raw'
+}
+
+function activeOrmQueryHooks(): QueryHooks | undefined {
+  const hooks = config.hooks
+  if (!hooks)
+    return undefined
+  const slowEnabled = hooks.slowQueryThresholdMs != null && hooks.slowQueryThresholdMs >= 0
+  if (hooks.onQueryStart || hooks.onQueryEnd || hooks.onQueryError || hooks.startSpan || hooks.onSlowQuery || slowEnabled)
+    return hooks
+  return undefined
+}
+
+function beginOrmQueryHook(hooks: QueryHooks, sql: string, params: unknown[], kind: QueryKind): {
+  finish: (rowCount?: number) => void
+  fail: (error: unknown) => void
+} {
+  const queryParams = params as QueryParam[]
+  const startedAt = performance.now()
+  let span: { end: (error?: unknown) => void } | undefined
+  try {
+    hooks.onQueryStart?.({ sql, params: queryParams, kind })
+    if (hooks.startSpan)
+      span = hooks.startSpan({ sql, params: queryParams, kind })
+  }
+  catch {
+    // Query diagnostics must never affect statement execution.
+  }
+
+  const slowMs = hooks.slowQueryThresholdMs
+  const slowEnabled = slowMs != null && slowMs >= 0
+  return {
+    finish(rowCount?: number) {
+      const durationMs = performance.now() - startedAt
+      try {
+        hooks.onQueryEnd?.({ sql, params: queryParams, durationMs, rowCount, kind })
+        if (slowEnabled && durationMs >= (slowMs as number)) {
+          if (hooks.onSlowQuery)
+            hooks.onSlowQuery({ sql, params: queryParams, durationMs, kind })
+          else
+            console.warn(`[query-builder] slow query (${durationMs}ms >= ${slowMs}ms): ${sql}`)
+        }
+      }
+      catch {
+        // Query diagnostics must never affect statement results.
+      }
+      try {
+        span?.end()
+      }
+      catch {}
+    },
+    fail(error: unknown) {
+      const durationMs = performance.now() - startedAt
+      try {
+        hooks.onQueryError?.({ sql, params: queryParams, error, durationMs, kind })
+      }
+      catch {}
+      try {
+        span?.end(error)
+      }
+      catch {}
+    },
+  }
+}
+
 class SqliteExecutor implements OrmExecutor {
   readonly dialect = 'sqlite' as const
   /**
@@ -832,18 +907,58 @@ class SqliteExecutor implements OrmExecutor {
 
   all(sql: string, params: unknown[]): Record<string, unknown>[] {
     this.beforeStatement?.()
-    return this.sqliteDb.query(sql).all(...(serializeBindings(params) as Bindings)) as Record<string, unknown>[]
+    const bound = serializeBindings(params) as Bindings
+    const hooks = activeOrmQueryHooks()
+    if (!hooks)
+      return this.sqliteDb.query(sql).all(...bound) as Record<string, unknown>[]
+    const tracker = beginOrmQueryHook(hooks, sql, bound, 'select')
+    try {
+      const rows = this.sqliteDb.query(sql).all(...bound) as Record<string, unknown>[]
+      tracker.finish(rows.length)
+      return rows
+    }
+    catch (error) {
+      tracker.fail(error)
+      throw error
+    }
   }
 
   get(sql: string, params: unknown[]): Record<string, unknown> | undefined {
     this.beforeStatement?.()
-    return (this.sqliteDb.query(sql).get(...(serializeBindings(params) as Bindings)) as Record<string, unknown> | null) ?? undefined
+    const bound = serializeBindings(params) as Bindings
+    const hooks = activeOrmQueryHooks()
+    if (!hooks)
+      return (this.sqliteDb.query(sql).get(...bound) as Record<string, unknown> | null) ?? undefined
+    const tracker = beginOrmQueryHook(hooks, sql, bound, 'select')
+    try {
+      const row = (this.sqliteDb.query(sql).get(...bound) as Record<string, unknown> | null) ?? undefined
+      tracker.finish(row === undefined ? 0 : 1)
+      return row
+    }
+    catch (error) {
+      tracker.fail(error)
+      throw error
+    }
   }
 
   run(sql: string, params: unknown[]): RunResult {
     this.beforeStatement?.()
-    const r = this.sqliteDb.run(sql, serializeBindings(params) as Bindings)
-    return { changes: r.changes, lastInsertId: r.lastInsertRowid }
+    const bound = serializeBindings(params) as Bindings
+    const hooks = activeOrmQueryHooks()
+    if (!hooks) {
+      const r = this.sqliteDb.run(sql, bound)
+      return { changes: r.changes, lastInsertId: r.lastInsertRowid }
+    }
+    const tracker = beginOrmQueryHook(hooks, sql, bound, inferOrmQueryKind(sql))
+    try {
+      const r = this.sqliteDb.run(sql, bound)
+      tracker.finish(r.changes)
+      return { changes: r.changes, lastInsertId: r.lastInsertRowid }
+    }
+    catch (error) {
+      tracker.fail(error)
+      throw error
+    }
   }
 
   insert(sql: string, params: unknown[]): RunResult {
@@ -894,52 +1009,104 @@ class DriverExecutor implements OrmExecutor {
 
   all(sql: string, params: unknown[]): Record<string, unknown>[] {
     const self = this
+    const hooks = activeOrmQueryHooks()
     return settle(function* (): Generator<unknown, Record<string, unknown>[], unknown> {
-      const rows = (yield* wait(self.conn().unsafe(self.text(sql), params)))
-      return (Array.isArray(rows) ? rows : []) as Record<string, unknown>[]
+      const text = self.text(sql)
+      const tracker = hooks ? beginOrmQueryHook(hooks, text, params, 'select') : undefined
+      try {
+        const raw = (yield* wait(self.conn().unsafe(text, params)))
+        const rows = (Array.isArray(raw) ? raw : []) as Record<string, unknown>[]
+        tracker?.finish(rows.length)
+        return rows
+      }
+      catch (error) {
+        tracker?.fail(error)
+        throw error
+      }
     })
   }
 
   get(sql: string, params: unknown[]): Record<string, unknown> | undefined {
     const self = this
+    const hooks = activeOrmQueryHooks()
     return settle(function* (): Generator<unknown, Record<string, unknown> | undefined, unknown> {
-      const rows = (yield* wait(self.conn().unsafe(self.text(sql), params)))
-      if (Array.isArray(rows))
-        return (rows[0] as Record<string, unknown> | undefined) ?? undefined
-      return (rows as Record<string, unknown> | undefined) ?? undefined
+      const text = self.text(sql)
+      const tracker = hooks ? beginOrmQueryHook(hooks, text, params, 'select') : undefined
+      try {
+        const rows = (yield* wait(self.conn().unsafe(text, params)))
+        const row = Array.isArray(rows)
+          ? ((rows[0] as Record<string, unknown> | undefined) ?? undefined)
+          : ((rows as Record<string, unknown> | undefined) ?? undefined)
+        tracker?.finish(row === undefined ? 0 : 1)
+        return row
+      }
+      catch (error) {
+        tracker?.fail(error)
+        throw error
+      }
     })
   }
 
   run(sql: string, params: unknown[]): RunResult {
     const self = this
+    const hooks = activeOrmQueryHooks()
     return settle(function* (): Generator<unknown, RunResult, unknown> {
-      const res = (yield* wait(self.conn().unsafe(self.text(sql), params))) as WriteResultLike
-      return { changes: extractChanges(res), lastInsertId: extractInsertId(res) }
+      const text = self.text(sql)
+      const tracker = hooks ? beginOrmQueryHook(hooks, text, params, inferOrmQueryKind(text)) : undefined
+      try {
+        const res = (yield* wait(self.conn().unsafe(text, params))) as WriteResultLike
+        const changes = extractChanges(res)
+        tracker?.finish(changes)
+        return { changes, lastInsertId: extractInsertId(res) }
+      }
+      catch (error) {
+        tracker?.fail(error)
+        throw error
+      }
     })
   }
 
   insert(sql: string, params: unknown[], primaryKey: string): RunResult {
     const self = this
+    const hooks = activeOrmQueryHooks()
     return settle(function* (): Generator<unknown, RunResult, unknown> {
       if (self.dialect === 'postgres') {
         // Postgres has no auto-increment rowid to read back — RETURNING is the
         // portable way to recover the generated key.
-        const rows = (yield* wait(self.conn().unsafe(`${toPostgresPlaceholders(sql)} RETURNING ${primaryKey}`, params)))
-        const row = (Array.isArray(rows) ? rows[0] : rows) as Record<string, unknown> | undefined
-        return { changes: 1, lastInsertId: row ? ((row[primaryKey] as number | bigint | null | undefined) ?? null) : null }
+        const text = `${toPostgresPlaceholders(sql)} RETURNING ${primaryKey}`
+        const tracker = hooks ? beginOrmQueryHook(hooks, text, params, 'insert') : undefined
+        try {
+          const rows = (yield* wait(self.conn().unsafe(text, params)))
+          const row = (Array.isArray(rows) ? rows[0] : rows) as Record<string, unknown> | undefined
+          tracker?.finish(1)
+          return { changes: 1, lastInsertId: row ? ((row[primaryKey] as number | bigint | null | undefined) ?? null) : null }
+        }
+        catch (error) {
+          tracker?.fail(error)
+          throw error
+        }
       }
       // MySQL: no RETURNING — read the driver's insertId, falling back to
       // LAST_INSERT_ID() on the same connection. SQLite over libSQL reports the
       // rowid with the result itself; a follow-up `last_insert_rowid()` would run
       // on a different server connection and read 0, so there is no fallback.
-      const res = (yield* wait(self.conn().unsafe(sql, params))) as WriteResultLike
-      let id = extractInsertId(res)
-      if (id == null && self.dialect !== 'sqlite') {
-        const rows = (yield* wait(self.conn().unsafe('SELECT LAST_INSERT_ID() as id', [])))
-        const row = (Array.isArray(rows) ? rows[0] : rows) as Record<string, unknown> | undefined
-        id = (row?.id as number | bigint | undefined) ?? null
+      const tracker = hooks ? beginOrmQueryHook(hooks, sql, params, 'insert') : undefined
+      try {
+        const res = (yield* wait(self.conn().unsafe(sql, params))) as WriteResultLike
+        let id = extractInsertId(res)
+        if (id == null && self.dialect !== 'sqlite') {
+          const rows = (yield* wait(self.conn().unsafe('SELECT LAST_INSERT_ID() as id', [])))
+          const row = (Array.isArray(rows) ? rows[0] : rows) as Record<string, unknown> | undefined
+          id = (row?.id as number | bigint | undefined) ?? null
+        }
+        const changes = extractChanges(res) || 1
+        tracker?.finish(changes)
+        return { changes, lastInsertId: id }
       }
-      return { changes: extractChanges(res) || 1, lastInsertId: id }
+      catch (error) {
+        tracker?.fail(error)
+        throw error
+      }
     })
   }
 }
@@ -1449,6 +1616,18 @@ class ModelInstance<
     // it instead of building a second object per hydrated row.
     this._attributes = normalizeAttributeKeysInPlace({ ...attributes })
     this._original = null // deferred — only copied on first mutation
+
+    if (exists && config.hooks?.onModelHydrate) {
+      try {
+        config.hooks.onModelHydrate({
+          model: definition.name,
+          table: definition.table,
+        })
+      }
+      catch {
+        // Diagnostics must never affect model hydration.
+      }
+    }
 
     // Install a callable accessor for each declared `belongsToMany` relation:
     // `coach.athletes()` returns a fresh BelongsToManyRelationBuilder. Existing
