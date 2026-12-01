@@ -1,3 +1,27 @@
+[Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.4...v0.6.5)
+
+## ✨ Features
+
+- **orm**: invoke query hooks across model executors and add onModelHydrate ([5ed3e45](https://github.com/stacksjs/bun-query-builder/commit/5ed3e45)) _(by Chris Breuer <chris@stacksjs.com>)_ ([#3532](https://github.com/stacksjs/bun-query-builder/issues/3532))
+
+## 🐛 Bug Fixes
+
+- **migrations**: preserve SQLite autoincrement sequences across rebuilds ([df9ad63](https://github.com/stacksjs/bun-query-builder/commit/df9ad63)) _(by Chris Breuer <chrisbreuer93@gmail.com>)_
+- **migrations**: warn when a float attribute gets the decimal(10,2) default (#1213) ([68e54dc](https://github.com/stacksjs/bun-query-builder/commit/68e54dc)) _(by Chris <chris@stacksjs.com>)_ ([#1213](https://github.com/stacksjs/bun-query-builder/issues/1213), [#1213](https://github.com/stacksjs/bun-query-builder/issues/1213))
+
+## 💚 Continuous Integration
+
+- name the Pantry publish token PANTRY_TOKEN ([7b0067c](https://github.com/stacksjs/bun-query-builder/commit/7b0067c)) _(by Chris <chrisbreuer93@gmail.com>)_
+
+## 🔧 Chores
+
+- release v0.6.5 ([049c22f](https://github.com/stacksjs/bun-query-builder/commit/049c22f)) _(by Chris Breuer <chris@stacksjs.com>)_
+
+## Contributors
+
+- _Chris <chrisbreuer93@gmail.com>_
+- _Chris Breuer <chris@stacksjs.com>_
+
 [Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.3...v0.6.4)
 
 ## 🐛 Bug Fixes
