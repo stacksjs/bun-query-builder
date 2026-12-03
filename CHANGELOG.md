@@ -1,3 +1,17 @@
+[Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.6...v0.6.7)
+
+## 🐛 Bug Fixes
+
+- **orm**: redact a multi-word hidden attribute under its column name ([37a9f03](https://github.com/stacksjs/bun-query-builder/commit/37a9f03)) _(by Chris <chris@stacksjs.com>)_
+
+## 🔧 Chores
+
+- release v0.6.7 ([ab7a4b2](https://github.com/stacksjs/bun-query-builder/commit/ab7a4b2)) _(by Chris <chris@stacksjs.com>)_
+
+## Contributors
+
+- _Chris <chris@stacksjs.com>_
+
 [Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.5...v0.6.6)
 
 ## 🐛 Bug Fixes
