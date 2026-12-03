@@ -2244,10 +2244,15 @@ class ModelInstance<
    * stacksjs/bun-query-builder#1182
    */
   toArray(): Record<string, unknown> {
+    // A row's keys are its columns, and a column is the attribute's snake_case
+    // form: `keyHash` reads back as `key_hash`. Matching the declared name alone
+    // let every multi-word hidden attribute through.
     const hidden = new Set<string>()
     for (const [key, attr] of Object.entries(this._definition.attributes)) {
-      if (attr.hidden)
+      if (attr.hidden) {
         hidden.add(key)
+        hidden.add(toSnakeCase(key))
+      }
     }
 
     const values: Record<string, unknown> = {}

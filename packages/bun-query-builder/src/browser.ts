@@ -832,9 +832,14 @@ class BrowserModelInstance<
   }
 
   toJSON(): Omit<Pick<BrowserModelAttributes<TDef>, TSelected & keyof BrowserModelAttributes<TDef>>, BrowserHiddenKeys<TDef>> {
+    // Hidden under the declared name and its snake_case column form, since a
+    // row from the API may carry either: `keyHash` or `key_hash`.
     const hidden = new Set<string>()
     for (const [key, attr] of Object.entries(this._definition.attributes)) {
-      if (attr.hidden) hidden.add(key)
+      if (attr.hidden) {
+        hidden.add(key)
+        hidden.add(key.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`))
+      }
     }
 
     const json: Record<string, unknown> = {}

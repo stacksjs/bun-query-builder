@@ -86,3 +86,30 @@ describe('redaction reaches eager-loaded relations (#1182)', () => {
     expect(JSON.stringify(out)).not.toContain('bcrypt$hash')
   })
 })
+
+describe('a camelCase hidden attribute is redacted under its snake_case column', () => {
+  // Rows come back keyed by column, and a column is the attribute's snake_case
+  // form, so a declared `keyHash` reads back as `key_hash`. Matching the
+  // declared name alone let every multi-word hidden attribute through.
+  function apiKey(): any {
+    const ApiKey: any = createModel({
+      name: 'ApiKey',
+      table: 'api_keys',
+      primaryKey: 'id',
+      attributes: {
+        id: { validation: { rule: {} } },
+        name: { validation: { rule: {} } },
+        keyHash: { validation: { rule: {} }, hidden: true },
+      },
+    } as any)
+    return ApiKey.make({ id: 1, name: 'Production', key_hash: 'sha256$digest' })
+  }
+
+  it('toArray(), toJSON() and JSON.stringify all drop it', () => {
+    const key = apiKey()
+    expect(key.toArray().key_hash).toBeUndefined()
+    expect(key.toJSON().key_hash).toBeUndefined()
+    expect(JSON.stringify(key)).not.toContain('sha256$digest')
+    expect(key.toArray().name).toBe('Production')
+  })
+})
