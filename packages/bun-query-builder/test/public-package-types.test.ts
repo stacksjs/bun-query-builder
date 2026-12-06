@@ -110,6 +110,21 @@ export const dialect: SupportedDialect = 'sqlite'
     invalid: "export const rejected: SupportedDialect = 'not-a-supported-dialect'",
   },
   {
+    name: 'user config satisfies',
+    source: `import type { QueryBuilderConfig, QueryBuilderUserConfig } from 'bun-query-builder'
+import type { QueryBuilderUserConfig as RuntimeUserConfig } from 'bun-query-builder/runtime'
+export const userConfig = {
+  dialect: 'sqlite',
+  database: { database: 'database/app.sqlite' },
+  sqlite: { pragmas: ['PRAGMA foreign_keys = ON'] },
+  timestamps: { createdAt: 'created_at' },
+} satisfies QueryBuilderUserConfig
+export const runtimeUserConfig: RuntimeUserConfig = userConfig
+export const fromFullConfig: QueryBuilderUserConfig = {} as QueryBuilderConfig
+`,
+    invalid: "export const rejected: QueryBuilderUserConfig = { sqlite: { pragmas: [123] } }",
+  },
+  {
     name: 'browser query inference',
     source: `import { browserQuery } from 'bun-query-builder/browser'
 const query = browserQuery<{ id: number, name: string, age: number }>('public_users')

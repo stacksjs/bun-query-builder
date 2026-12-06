@@ -638,6 +638,19 @@ export type DeepPartial<T> = T extends (...args: any[]) => any
  */
 export type QueryBuilderOptions = DeepPartial<QueryBuilderConfig>
 
+/**
+ * # `QueryBuilderUserConfig`
+ *
+ * Deep-partial user-facing config type for `config/query-builder.ts` and
+ * `query-builder.config.ts` files (e.g. `export default { ... } satisfies QueryBuilderUserConfig`).
+ *
+ * Equivalent to `QueryBuilderOptions` (`DeepPartial<QueryBuilderConfig>`), so
+ * nested sections such as `database`, `sqlite.pragmas`, `timestamps`, and
+ * `transactionDefaults` are all optional at every depth while keeping strict
+ * type-checking on every supplied field.
+ */
+export type QueryBuilderUserConfig = QueryBuilderOptions
+
 export interface CliOption {
   verbose: boolean
 }

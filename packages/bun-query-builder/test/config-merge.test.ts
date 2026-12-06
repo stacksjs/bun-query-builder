@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { buildDatabaseSchema, config, createQueryBuilder, defaultConfig, setConfig } from '../src'
+import type { QueryBuilderUserConfig } from '../src'
+import { buildDatabaseSchema, config, createQueryBuilder, defaultConfig, defineConfig, setConfig } from '../src'
 
 /**
  * `setConfig()` deep-merges.
@@ -219,5 +220,24 @@ describe('db.configure', () => {
     db.configure({ debug: { captureText: false } })
 
     expect(config.debug?.captureText).toBe(false)
+  })
+})
+
+describe('QueryBuilderUserConfig', () => {
+  it('supports satisfies QueryBuilderUserConfig with partial sections and sqlite.pragmas', () => {
+    const userConfig = {
+      dialect: 'sqlite',
+      database: { database: ':memory:' },
+      sqlite: {
+        pragmas: ['PRAGMA journal_mode = WAL', 'PRAGMA foreign_keys = ON'],
+      },
+    } satisfies QueryBuilderUserConfig
+
+    const defined = defineConfig(userConfig)
+    setConfig(defined)
+
+    expect(config.dialect).toBe('sqlite')
+    expect(config.database.database).toBe(':memory:')
+    expect(config.sqlite?.pragmas).toEqual(['PRAGMA journal_mode = WAL', 'PRAGMA foreign_keys = ON'])
   })
 })

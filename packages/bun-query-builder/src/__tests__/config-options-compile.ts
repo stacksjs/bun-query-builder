@@ -16,7 +16,7 @@
  * cost us any real type safety.
  */
 
-import type { QueryBuilderConfig, QueryBuilderOptions } from '../types'
+import type { QueryBuilderConfig, QueryBuilderOptions, QueryBuilderUserConfig } from '../types'
 import { defineConfig, setConfig } from '../config'
 
 // ---------------------------------------------------------------------------
@@ -151,3 +151,33 @@ export const fromPartial: QueryBuilderOptions = {} as Partial<QueryBuilderConfig
 // every field of the resolved config is present.
 // @ts-expect-error - QueryBuilderOptions cannot stand in for the resolved config
 export const backToResolved: QueryBuilderConfig = {} as QueryBuilderOptions
+
+// ---------------------------------------------------------------------------
+// 7. QueryBuilderUserConfig (`satisfies QueryBuilderUserConfig` for config files)
+// ---------------------------------------------------------------------------
+
+export const userConfigSatisfies = {
+  dialect: 'sqlite',
+  database: { database: 'database/app.sqlite' },
+  sqlite: {
+    pragmas: ['PRAGMA journal_mode = WAL', 'PRAGMA foreign_keys = ON'],
+  },
+  timestamps: { createdAt: 'created_at' },
+} satisfies QueryBuilderUserConfig
+
+export const userConfigAsConst: QueryBuilderUserConfig = {
+  dialect: 'sqlite',
+  sqlite: {
+    pragmas: ['PRAGMA foreign_keys = ON', 'PRAGMA busy_timeout = 5000'],
+  },
+} as const
+
+export const userConfigPragmasOut: readonly string[] = userConfigSatisfies.sqlite.pragmas
+export const userConfigToOptions: QueryBuilderOptions = userConfigSatisfies
+export const resolvedToUserConfig: QueryBuilderUserConfig = {} as QueryBuilderConfig
+
+// @ts-expect-error - invalid sqlite.pragmas element type is rejected
+export const badUserConfigPragmas: QueryBuilderUserConfig = { sqlite: { pragmas: [123] } }
+
+// @ts-expect-error - invalid dialect is rejected on QueryBuilderUserConfig
+export const badUserConfigDialect: QueryBuilderUserConfig = { dialect: 'oracle' }

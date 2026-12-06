@@ -14,6 +14,7 @@ export type {
   DatabaseConfig,
   QueryBuilderConfig,
   QueryBuilderOptions,
+  QueryBuilderUserConfig,
   QueryHooks,
   SqliteConfig,
   SupportedDialect,
