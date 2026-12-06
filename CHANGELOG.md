@@ -1,3 +1,17 @@
+[Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.7...v0.6.8)
+
+## ✨ Features
+
+- **types**: export QueryBuilderUserConfig for config files ([7403aa1](https://github.com/stacksjs/bun-query-builder/commit/7403aa1)) _(by Chris <chrisbreuer93@gmail.com>)_
+
+## 🔧 Chores
+
+- release v0.6.8 ([c74f73b](https://github.com/stacksjs/bun-query-builder/commit/c74f73b)) _(by Chris <chrisbreuer93@gmail.com>)_
+
+## Contributors
+
+- _Chris <chrisbreuer93@gmail.com>_
+
 [Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.6...v0.6.7)
 
 ## 🐛 Bug Fixes
