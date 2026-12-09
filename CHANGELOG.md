@@ -1,3 +1,17 @@
+[Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.8...v0.6.9)
+
+## ⚡ Performance Improvements
+
+- **build**: externalize dependencies and mark package sideEffects false ([6b0a18c](https://github.com/stacksjs/bun-query-builder/commit/6b0a18c)) _(by Chris <chris@stacksjs.com>)_
+
+## 🔧 Chores
+
+- release v0.6.9 ([4795410](https://github.com/stacksjs/bun-query-builder/commit/4795410)) _(by Chris <chris@stacksjs.com>)_
+
+## Contributors
+
+- _Chris <chris@stacksjs.com>_
+
 [Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.7...v0.6.8)
 
 ## ✨ Features
