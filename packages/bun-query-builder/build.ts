@@ -21,6 +21,13 @@ const result = await Bun.build({
   entrypoints: ['src/index.ts', 'src/runtime.ts', 'src/browser.ts', 'src/dynamodb/index.ts', 'bin/cli.ts'],
   outdir: './dist',
   target: 'bun',
+  external: [
+    '@stacksjs/clapp',
+    '@stacksjs/ts-faker',
+    '@stacksjs/ts-validation',
+    'bunfig',
+    'dynamodb-tooling',
+  ],
   plugins: [dts({
     root: './src',
     entrypoints: ['index.ts', 'runtime.ts', 'browser.ts', 'dynamodb/index.ts'],

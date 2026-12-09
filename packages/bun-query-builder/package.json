@@ -19,6 +19,7 @@
     "bun",
     "package"
   ],
+  "sideEffects": false,
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
