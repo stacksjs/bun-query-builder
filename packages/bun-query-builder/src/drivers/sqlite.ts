@@ -244,8 +244,18 @@ export class SQLiteDriver implements DialectDriver {
     for (const idx of target.indexes)
       statements.push(this.createIndex(target.table, idx))
 
+    if (target.columns.some(column => column.references)) {
+      const guard = q(`${tempName}_guard`)
+      const rebuiltTable = `'${target.table.replaceAll("'", "''")}'`
+      const conflict = spec.externalTransaction ? 'ABORT' : 'ROLLBACK'
+      // Run after the rename so self-references resolve to the replacement.
+      // foreign_key_check returns rows; a failing insert makes them fatal.
+      statements.push(`CREATE TEMP TABLE ${guard} ("foreign_key_check" INTEGER NOT NULL ON CONFLICT ${conflict});`)
+      statements.push(`INSERT INTO temp.${guard} SELECT NULL FROM pragma_foreign_key_check(${rebuiltTable}) LIMIT 1;`)
+      statements.push(`DROP TABLE temp.${guard};`)
+    }
+
     if (!spec.externalTransaction) {
-      statements.push('PRAGMA foreign_key_check;')
       statements.push('COMMIT;')
       statements.push('PRAGMA foreign_keys=ON;')
     }

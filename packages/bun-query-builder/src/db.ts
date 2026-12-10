@@ -677,13 +677,14 @@ function createSQLiteSQL(filename: string): SQL {
 
   // Add .file() method for executing SQL from a file
   sqlFunction.file = async (filePath: string, _params?: unknown[]) => {
+    const { readFileSync } = await import('node:fs')
+    const statements = splitSqlStatements(readFileSync(filePath, 'utf-8'))
+    const ownedTransaction = !wrapper.database.inTransaction
+    const foreignKeys = ownedTransaction && statements.some(sql => /^\s*PRAGMA\s+foreign_keys\s*=/i.test(sql))
+      ? wrapper.database.query<{ foreign_keys: number }, []>('PRAGMA foreign_keys').get()?.foreign_keys
+      : undefined
+
     try {
-      const { readFileSync } = await import('node:fs')
-      const sqlContent = readFileSync(filePath, 'utf-8')
-
-      // Split SQL into statements, handling string literals properly
-      const statements = splitSqlStatements(sqlContent)
-
       for (const statement of statements) {
         const trimmed = statement.trim()
         if (!trimmed || trimmed.startsWith('--')) {
@@ -698,11 +699,17 @@ function createSQLiteSQL(filename: string): SQL {
         }
       }
 
-      return Promise.resolve([])
     }
     catch (error) {
-      return Promise.reject(error)
+      // A self-contained migration can fail before its trailing COMMIT and
+      // PRAGMA. Leave the connection ready for the caller to correct and retry.
+      if (ownedTransaction && wrapper.database.inTransaction)
+        wrapper.run('ROLLBACK')
+      if (foreignKeys !== undefined)
+        wrapper.run(foreignKeys ? 'PRAGMA foreign_keys=ON' : 'PRAGMA foreign_keys=OFF')
+      throw error
     }
+    return []
   }
 
   // Transaction support. Bun's native `SQL` exposes `.begin(fn)` /

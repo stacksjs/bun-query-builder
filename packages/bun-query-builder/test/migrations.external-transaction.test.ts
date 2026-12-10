@@ -47,6 +47,41 @@ test('standalone SQLite rebuilds retain their own transaction by default', () =>
   expect(sql).toContain('COMMIT;')
 })
 
+test.each([false, true])('SQLite rebuild rejects a missing parent with externalTransaction=%s', (externalTransaction) => {
+  const previous = plan(['appearance'])
+  previous.tables[0].columns.push({
+    name: 'parent_id', type: 'bigint', isPrimaryKey: false, isUnique: false, isNullable: true, hasDefault: false,
+  })
+  const next = structuredClone(previous)
+  next.tables[0].columns[2].references = { table: 'parents', column: 'id', onDelete: 'restrict' }
+  using db = new Database(':memory:')
+  db.exec('PRAGMA foreign_keys=ON; CREATE TABLE parents (id INTEGER PRIMARY KEY);')
+  for (const sql of generateSqlFiles(previous).statements) db.exec(sql)
+  db.exec(`
+    CREATE TABLE children (preference_id INTEGER REFERENCES preferences(id) ON DELETE CASCADE);
+    INSERT INTO preferences (id, key, parent_id) VALUES (1, 'appearance', 42), (2, 'appearance', NULL);
+    INSERT INTO children VALUES (1);
+  `)
+
+  const diff = generateDiffOperations(previous, next, { externalTransaction })
+  const rebuild = () => {
+    for (const sql of diff.statements) db.exec(sql)
+  }
+  const migrate = externalTransaction ? () => db.transaction(rebuild).immediate() : rebuild
+  if (externalTransaction)
+    db.exec('PRAGMA foreign_keys=OFF')
+  expect(migrate).toThrow(/foreign_key/i)
+  expect(db.inTransaction).toBe(false)
+  expect(db.query('PRAGMA foreign_key_list(preferences)').all()).toEqual([])
+  expect(db.query('SELECT id, parent_id FROM preferences ORDER BY id').all()).toEqual([{ id: 1, parent_id: 42 }, { id: 2, parent_id: null }])
+
+  db.exec('INSERT INTO parents VALUES (42)')
+  migrate()
+  expect(db.query('PRAGMA foreign_key_check').all()).toEqual([])
+  expect(db.query('PRAGMA foreign_key_list(preferences)').all()).toMatchObject([{ table: 'parents', from: 'parent_id', on_delete: 'RESTRICT' }])
+  expect(db.query('SELECT * FROM children').all()).toEqual([{ preference_id: 1 }])
+})
+
 test.each([
   { empty: false, state: 'rows survive' },
   { empty: true, state: 'all rows were deleted' },

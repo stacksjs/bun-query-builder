@@ -164,6 +164,59 @@ await Bun.write(process.env.QB_TEST_RESULT_PATH!, JSON.stringify({ error, type: 
     // Unwrapped is still recorded, or it would replay on the next run.
     expect(outcome.recorded).toBe(1)
   })
+
+  it('preserves the migration ledger and restores foreign keys after a failed rebuild', () => {
+    const dir = workspace({
+      '0000000001-seed.sql': `
+        CREATE TABLE parents (id INTEGER PRIMARY KEY);
+        CREATE TABLE rebuilt (id INTEGER PRIMARY KEY, parent_id INTEGER);
+        INSERT INTO rebuilt VALUES (1, 42);
+      `,
+    })
+    try {
+      const result = run(dir, 'probe.ts', `
+import { writeFileSync } from 'node:fs'
+import { createQueryBuilder, setConfig, executeMigrationWithReport } from ${JSON.stringify(SRC)}
+import { SQLiteDriver } from ${JSON.stringify(resolve(import.meta.dir, '../src/drivers/sqlite.ts'))}
+
+setConfig({ dialect: 'sqlite', database: { database: './t.sqlite' }, verbose: false })
+await executeMigrationWithReport(undefined, { auditDrift: false })
+const driver = new SQLiteDriver()
+const column = { type: 'integer', isNullable: false, hasDefault: false, isUnique: false, isPrimaryKey: false }
+const target = { table: 'rebuilt', indexes: [], columns: [
+  { ...column, name: 'id', isPrimaryKey: true },
+  { ...column, name: 'parent_id', references: { table: 'parents', column: 'id', onDelete: 'restrict' } },
+] }
+writeFileSync('database/migrations/0000000002-rebuild.sql', driver.rebuildTable({
+  target, tempName: '_qb_tmp_rebuilt', columnSource: { id: 'id', parent_id: 'parent_id' },
+}))
+let error = ''
+try { await executeMigrationWithReport(undefined, { auditDrift: false }) }
+catch (cause) { error = String(cause) }
+const qb = createQueryBuilder()
+const foreignKeys = await qb.unsafe('PRAGMA foreign_keys').execute()
+const recordedBeforeRetry = await qb.unsafe("SELECT migration FROM migrations WHERE migration LIKE '%rebuild%'").execute()
+await qb.unsafe('INSERT INTO parents VALUES (42)').execute()
+const retry = await executeMigrationWithReport(undefined, { auditDrift: false })
+const rows = await qb.unsafe('SELECT * FROM rebuilt').execute()
+const violations = await qb.unsafe('PRAGMA foreign_key_check').execute()
+await Bun.write(process.env.QB_TEST_RESULT_PATH!, JSON.stringify({ error, foreignKeys, recordedBeforeRetry, executed: retry.executed, rows, violations }))
+`)
+      if (result.code !== 0)
+        throw new Error(`probe exited ${result.code}: ${result.err || result.out}`)
+      expect(lastJson(result.out)).toMatchObject({
+        error: expect.stringMatching(/foreign_key_check/i),
+        foreignKeys: [{ foreign_keys: 1 }],
+        recordedBeforeRetry: [],
+        executed: ['0000000002-rebuild.sql'],
+        rows: [{ id: 1, parent_id: 42 }],
+        violations: [],
+      })
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe.skipIf(!pgAvailable)('migration locking (#1067)', () => {
