@@ -1,3 +1,17 @@
+[Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.11...v0.6.12)
+
+## 🐛 Bug Fixes
+
+- **migrations**: reject orphaned rows during SQLite rebuilds ([e1df033](https://github.com/stacksjs/bun-query-builder/commit/e1df033)) _(by Chris Breuer <chris@stacksjs.com>)_
+
+## 🔧 Chores
+
+- release v0.6.12 ([910d4a8](https://github.com/stacksjs/bun-query-builder/commit/910d4a8)) _(by Chris Breuer <chris@stacksjs.com>)_
+
+## Contributors
+
+- _Chris Breuer <chris@stacksjs.com>_
+
 [Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.10...v0.6.11)
 
 ## 🐛 Bug Fixes
