@@ -37,6 +37,7 @@ import { config, isMysqlLike } from './config'
 import { serializeBindings, withDateBindings } from './bindings'
 import { connectionSignature, getOrCreateBunSql, hasInjectedSqlInstance, networkConnectionTarget, resolveLibSQLTarget } from './db'
 import { answersHere, settle, wait, waitAll } from './settle'
+import { buildMigrationPlan } from './migrations'
 import { currentModelTransaction } from './model-transaction'
 import { DEFAULT_STATEMENT_TIMEOUT_MS } from './sync-driver'
 import { closeSyncDriver, syncDriverFor } from './sync-transport'
@@ -1079,7 +1080,8 @@ class DriverExecutor implements OrmExecutor {
           const rows = (yield* wait(self.conn().unsafe(text, params)))
           const row = (Array.isArray(rows) ? rows[0] : rows) as Record<string, unknown> | undefined
           tracker?.finish(1)
-          return { changes: 1, lastInsertId: row ? ((row[primaryKey] as number | bigint | null | undefined) ?? null) : null }
+          // `RETURNING` hands an `int8` key back as text; give it back as the number SQLite would.
+          return { changes: 1, lastInsertId: row ? ((wholeNumberFromText(row[primaryKey]) as number | bigint | string | null | undefined) ?? null) as number | bigint | null : null }
         }
         catch (error) {
           tracker?.fail(error)
@@ -1565,6 +1567,68 @@ function normalizeAttributeKeysInPlace(data: Record<string, unknown>): Record<st
 }
 
 /**
+ * The columns a model's migrations create as whole numbers (`integer` or
+ * `bigint`): the auto-increment key, `belongsTo` foreign keys, and attributes
+ * declared or validated as integers. Read from the migration plan itself, so
+ * it agrees with the DDL by construction.
+ *
+ * Cached per definition: it is consulted for every instance built.
+ */
+const integerColumnsCache = new WeakMap<ModelDefinition, ReadonlySet<string>>()
+
+function integerColumns(definition: ModelDefinition): ReadonlySet<string> {
+  const cached = integerColumnsCache.get(definition)
+  if (cached) return cached
+  let columns: ReadonlySet<string> = new Set()
+  try {
+    const plan = buildMigrationPlan({ [definition.name ?? 'Model']: definition } as any, { dialect: 'postgres' })
+    columns = new Set((plan.tables[0]?.columns ?? []).filter(col => col.type === 'integer' || col.type === 'bigint').map(col => col.name))
+  }
+  catch {
+    // A definition the planner cannot read keeps the driver's values as they are.
+  }
+  integerColumnsCache.set(definition, columns)
+  return columns
+}
+
+// Canonical integers only: `00042` in a text key must never meet `42`.
+const WHOLE_NUMBER_TEXT = /^-?(?:0|[1-9]\d*)$/
+
+/**
+ * A whole number the driver returned as text, as a number when it fits
+ * exactly; anything else unchanged.
+ *
+ * Bun's Postgres driver returns every `int8` as a string ("1"), and the
+ * migrations make every key and foreign key `bigint`, so on Postgres `team.id`
+ * was `"1"` where SQLite gives `1`. Passing it on failed a model's own
+ * `number()` validation (`TeamMember.create({ team_id: team.id })`) and broke
+ * `===` against a number. Beyond 2^53 the text is kept: a number would round.
+ */
+function wholeNumberFromText(value: unknown): unknown {
+  if (typeof value !== 'string' || !WHOLE_NUMBER_TEXT.test(value)) return value
+  const n = Number(value)
+  return Number.isSafeInteger(n) ? n : value
+}
+
+/**
+ * A key as eager loading and pivot syncing compare it. Raw related rows still
+ * carry the driver's text while a hydrated instance's key is a number, so both
+ * sides go through this before they meet in a Map or Set.
+ */
+const relationKey = wholeNumberFromText
+
+/** `wholeNumberFromText` over a model's whole-number columns, in place. */
+function restoreWholeNumbers(definition: ModelDefinition, attributes: Record<string, unknown>): Record<string, unknown> {
+  const columns = integerColumns(definition)
+  if (columns.size === 0) return attributes
+  for (const key in attributes) {
+    if (columns.has(key) && typeof attributes[key] === 'string')
+      attributes[key] = wholeNumberFromText(attributes[key])
+  }
+  return attributes
+}
+
+/**
  * Find a declared attribute's definition regardless of whether `key` (as
  * passed by the caller) or the attribute's own declaration in the model
  * matches camelCase or snake_case.
@@ -1614,7 +1678,7 @@ class ModelInstance<
     this._exists = exists
     // The spread already gives us a private copy, so the normalizer may reuse
     // it instead of building a second object per hydrated row.
-    this._attributes = normalizeAttributeKeysInPlace({ ...attributes })
+    this._attributes = restoreWholeNumbers(definition, normalizeAttributeKeysInPlace({ ...attributes }))
     this._original = null // deferred — only copied on first mutation
 
     if (exists && config.hooks?.onModelHydrate) {
@@ -3155,10 +3219,10 @@ export class BelongsToManyRelationBuilder<TRel extends ModelDefinition> {
       for (const item of items) {
         if (item != null && typeof item === 'object' && 'id' in (item as any)) {
           const { id, ...extras } = item as { id: unknown, [key: string]: unknown }
-          desired.set(id, extras)
+          desired.set(relationKey(id), extras)
         }
         else {
-          desired.set(item, {})
+          desired.set(relationKey(item), {})
         }
       }
 
@@ -3167,7 +3231,7 @@ export class BelongsToManyRelationBuilder<TRel extends ModelDefinition> {
         `SELECT * FROM ${quotedTable(self.pivotTable)} WHERE ${quoteSqlColumn(self.fkParent)} = ?`,
         [self.parentId],
       )))
-      const currentIds = new Set(current.map(r => r[self.fkRelated]))
+      const currentIds = new Set(current.map(r => relationKey(r[self.fkRelated])))
 
       const attached: unknown[] = []
       const detached: unknown[] = []
@@ -3211,10 +3275,10 @@ export class BelongsToManyRelationBuilder<TRel extends ModelDefinition> {
         `SELECT ${quoteSqlColumn(self.fkRelated)} FROM ${quotedTable(self.pivotTable)} WHERE ${quoteSqlColumn(self.fkParent)} = ? AND ${quoteSqlColumn(self.fkRelated)} IN (${placeholders})`,
         [self.parentId, ...ids],
       )))
-      const presentIds = new Set(present.map(r => r[self.fkRelated]))
+      const presentIds = new Set(present.map(r => relationKey(r[self.fkRelated])))
 
-      const toAttach = ids.filter(id => !presentIds.has(id))
-      const toDetach = ids.filter(id => presentIds.has(id))
+      const toAttach = ids.filter(id => !presentIds.has(relationKey(id)))
+      const toDetach = ids.filter(id => presentIds.has(relationKey(id)))
       if (toAttach.length > 0) yield* wait(self.attach(toAttach))
       if (toDetach.length > 0) yield* wait(self.detach(toDetach))
       return { attached: toAttach, detached: toDetach }
@@ -3885,12 +3949,12 @@ class ModelQueryBuilder<
           // Group by foreign key
           const grouped = new Map<unknown, Record<string, unknown>[]>()
           for (const row of rows) {
-            const fkVal = row[rel.foreignKey]
+            const fkVal = relationKey(row[rel.foreignKey])
             if (!grouped.has(fkVal)) grouped.set(fkVal, [])
             grouped.get(fkVal)!.push(row)
           }
           for (const instance of instances) {
-            const related = grouped.get(instance.get(pk as any)) || []
+            const related = grouped.get(relationKey(instance.get(pk as any))) || []
             instance.setRelation(relationName, related.map(r => new ModelInstance(relDef as any, r as any, true)))
           }
         }
@@ -3901,11 +3965,11 @@ class ModelQueryBuilder<
           // parent has stray duplicates.
           const byFk = new Map<unknown, Record<string, unknown>>()
           for (const row of rows) {
-            const k = row[rel.foreignKey]
+            const k = relationKey(row[rel.foreignKey])
             if (!byFk.has(k)) byFk.set(k, row)
           }
           for (const instance of instances) {
-            const row = byFk.get(instance.get(pk as any))
+            const row = byFk.get(relationKey(instance.get(pk as any)))
             instance.setRelation(relationName, row ? new ModelInstance(relDef as any, row as any, true) : null)
           }
         }
@@ -3935,12 +3999,12 @@ class ModelQueryBuilder<
 
         const byPk = new Map<unknown, Record<string, unknown>>()
         for (const row of rows) {
-          byPk.set(row[rel.localKey], row)
+          byPk.set(relationKey(row[rel.localKey]), row)
         }
 
         for (const instance of instances) {
           const fkVal = (instance as any)._attributes[rel.foreignKey]
-          const row = byPk.get(fkVal)
+          const row = byPk.get(relationKey(fkVal))
           instance.setRelation(relationName, row ? new ModelInstance(relDef as any, row as any, true) : null)
         }
       }
@@ -3982,12 +4046,12 @@ class ModelQueryBuilder<
           )))
         }
         const relatedByPk = new Map<unknown, Record<string, unknown>>()
-        for (const r of relatedRows) relatedByPk.set(r[relatedPk], r)
+        for (const r of relatedRows) relatedByPk.set(relationKey(r[relatedPk]), r)
 
         // 3) Group pivot rows by parent id and assemble related instances per parent.
         const pivotByParent = new Map<unknown, Record<string, unknown>[]>()
         for (const p of pivotRows) {
-          const key = p[rel.pivotFkParent!]
+          const key = relationKey(p[rel.pivotFkParent!])
           if (!pivotByParent.has(key)) pivotByParent.set(key, [])
           pivotByParent.get(key)!.push(p)
         }
@@ -3996,11 +4060,11 @@ class ModelQueryBuilder<
         const pivotKnownKeys = new Set([rel.pivotFkParent, rel.pivotFkRelated])
 
         for (const instance of instances) {
-          const parentVal = instance.get(pk as any)
+          const parentVal = relationKey(instance.get(pk as any))
           const myPivots = pivotByParent.get(parentVal) || []
           const relatedInstances = myPivots
             .map((p) => {
-              const relRow = relatedByPk.get(p[rel.pivotFkRelated!])
+              const relRow = relatedByPk.get(relationKey(p[rel.pivotFkRelated!]))
               if (!relRow) return null
               const inst = new ModelInstance(relDef as any, relRow as any, true)
               // Attach pivot extras under instance.pivot
@@ -4036,7 +4100,7 @@ class ModelQueryBuilder<
         }
         // throughId → parentId
         const throughToParent = new Map<unknown, unknown>()
-        for (const t of throughRows) throughToParent.set(t[throughPk], t[rel.throughForeignKey!])
+        for (const t of throughRows) throughToParent.set(relationKey(t[throughPk]), relationKey(t[rel.throughForeignKey!]))
 
         // 2) target rows in one batch.
         const throughIds = [...new Set(throughRows.map(t => t[throughPk]))]
@@ -4052,14 +4116,14 @@ class ModelQueryBuilder<
         // Group target rows by parent (target.targetFk → throughId → parentId).
         const byParent = new Map<unknown, ModelInstance<any, any>[]>()
         for (const row of targetRows) {
-          const parentVal = throughToParent.get(row[rel.targetForeignKey!])
+          const parentVal = throughToParent.get(relationKey(row[rel.targetForeignKey!]))
           if (parentVal == null) continue
           if (!byParent.has(parentVal)) byParent.set(parentVal, [])
           byParent.get(parentVal)!.push(new ModelInstance(relDef as any, row as any, true))
         }
 
         for (const instance of instances) {
-          const group = byParent.get(instance.get(pk as any)) || []
+          const group = byParent.get(relationKey(instance.get(pk as any))) || []
           instance.setRelation(relationName, rel.type === 'hasManyThrough' ? group : (group[0] ?? null))
         }
       }
@@ -5097,7 +5161,7 @@ function createModelInternal<const TDef extends ModelDefinition>(definition: TDe
               }
               // Inserted in recordset order; integer keys are sorted too, which
               // is a sequence's allocation order, so the pairing holds either way.
-              const returned = ((yield* wait(exec.all(`${sql} RETURNING ${pk}`, [payload])))).map(r => r[pk])
+              const returned = ((yield* wait(exec.all(`${sql} RETURNING ${pk}`, [payload])))).map(r => wholeNumberFromText(r[pk]))
               const keys = returned.every(k => typeof k === 'number' || typeof k === 'bigint')
                 ? [...returned].sort((a, b) => (a as number) < (b as number) ? -1 : (a as number) > (b as number) ? 1 : 0)
                 : returned
@@ -5131,7 +5195,7 @@ function createModelInternal<const TDef extends ModelDefinition>(definition: TDe
             // both Postgres and SQLite. Integer keys are also sorted, which is
             // the allocation order of a sequence or rowid, so the pairing holds
             // even if a future engine returns them in another order.
-            const returned = ((yield* wait(exec.all(`${sql} RETURNING ${pk}`, params)))).map(r => r[pk])
+            const returned = ((yield* wait(exec.all(`${sql} RETURNING ${pk}`, params)))).map(r => wholeNumberFromText(r[pk]))
             const keys = returned.every(k => typeof k === 'number' || typeof k === 'bigint')
               ? [...returned].sort((a, b) => (a as number) < (b as number) ? -1 : (a as number) > (b as number) ? 1 : 0)
               : returned
