@@ -542,6 +542,79 @@ export function temporalLiteral(value: unknown, dialect = config.dialect): unkno
   return value.toISOString().replace('T', ' ').replace(/\.\d+Z$/, '')
 }
 
+/**
+ * The aliases of a SELECT list that Postgres would hand back in another case,
+ * keyed by the name it uses.
+ *
+ * Postgres folds an unquoted identifier to lower case, an alias included, so
+ * `round_trip as roundTrip` came back as `roundtrip` while SQLite and MySQL
+ * kept `roundTrip`. Quoting the alias would keep its case but make it
+ * case-sensitive everywhere else in the statement, and an `orderBy('roundTrip')`
+ * on it would stop matching. So the statement is left as written and the rows
+ * get the key their caller asked for (restoreSelectAliasCase).
+ *
+ * Only the list before the statement's own FROM is read, and only aliases with
+ * an upper-case letter, the ones folding changes. Two that fold to one name are
+ * left alone: there is no telling which the column was.
+ */
+export function foldedSelectAliases(sqlText: string): Map<string, string> | null {
+  if (!/^\s*select\b/i.test(sqlText))
+    return null
+  let depth = 0
+  let quote = ''
+  let end = sqlText.length
+  for (let i = 0; i < sqlText.length; i++) {
+    const ch = sqlText[i]!
+    if (quote) {
+      if (ch === quote)
+        quote = ''
+      continue
+    }
+    if (ch === '\'' || ch === '"' || ch === '`')
+      quote = ch
+    else if (ch === '(')
+      depth++
+    else if (ch === ')')
+      depth--
+    else if (depth === 0 && /^\sfrom\s$/i.test(sqlText.slice(i, i + 6))) {
+      end = i
+      break
+    }
+  }
+  const aliases = new Map<string, string>()
+  const ambiguous = new Set<string>()
+  for (const match of sqlText.slice(0, end).matchAll(/\bas\s+([A-Z_][\w$]*)\b/gi)) {
+    const alias = match[1]!
+    if (!/[A-Z]/.test(alias))
+      continue
+    const folded = alias.toLowerCase()
+    if (aliases.has(folded) && aliases.get(folded) !== alias)
+      ambiguous.add(folded)
+    aliases.set(folded, alias)
+  }
+  for (const folded of ambiguous)
+    aliases.delete(folded)
+  return aliases.size > 0 ? aliases : null
+}
+
+/** Rename each row's folded alias keys back to the aliases asked for (foldedSelectAliases). */
+export function restoreSelectAliasCase<T>(rows: T, aliases: Map<string, string>): T {
+  if (!Array.isArray(rows))
+    return rows
+  for (const row of rows) {
+    if (!row || typeof row !== 'object')
+      continue
+    const record = row as Record<string, unknown>
+    for (const [folded, alias] of aliases) {
+      if (Object.hasOwn(record, folded) && !Object.hasOwn(record, alias)) {
+        record[alias] = record[folded]
+        delete record[folded]
+      }
+    }
+  }
+  return rows
+}
+
 function renderSelectColumn(col: unknown): string {
   // Only the plain-string form is validated. A SqlFragment or `raw` expression
   // falls through untouched below, which is the escape hatch for `COUNT(*)`
@@ -4070,6 +4143,8 @@ export function createQueryBuilder<DB extends AnyDatabaseSchema>(state?: Partial
         throw err
       }) as T
   }
+  // The select builder wraps runWithHooks under the same name; this is the one it wraps.
+  const runQueryWithHooks = runWithHooks
 
   /**
    * Normalize mutation metadata returned by Bun SQL drivers.
@@ -4147,6 +4222,24 @@ export function createQueryBuilder<DB extends AnyDatabaseSchema>(state?: Partial
     // `select([...])` adds to it (Kysely semantics) rather than replacing it,
     // which would silently drop the table's columns.
     let selectListAppends = false
+
+    // Gives the rows of this select the aliases of its SELECT list in the case
+    // they were written, on Postgres as on SQLite and MySQL (foldedSelectAliases
+    // says why the statement itself is left alone). Every read ends in one of
+    // the two places that call it: runWithHooks below, or hydratePivotRow(s)
+    // after a fast path that skips the hooks. Renaming twice changes nothing.
+    function restoreAliases<T>(rows: T): T {
+      if (config.dialect !== 'postgres' || !Array.isArray(rows) || rows.length === 0)
+        return rows
+      const aliases = foldedSelectAliases(text)
+      return aliases ? restoreSelectAliasCase(rows, aliases) : rows
+    }
+    function runWithHooks<T = any>(q: any, kind: 'select' | 'insert' | 'update' | 'delete' | 'raw', opts?: { signal?: AbortSignal, timeoutMs?: number }): T {
+      const result = runQueryWithHooks<T>(q, kind, opts)
+      if (kind !== 'select' || config.dialect !== 'postgres')
+        return result
+      return (isThenable(result) ? Promise.resolve(result).then(restoreAliases) : restoreAliases(result)) as T
+    }
 
     // The WHERE clause is a TERM LIST, not text appended to `text`. Each term
     // records the connector its caller asked for, and the body is rendered at
@@ -4517,6 +4610,8 @@ export function createQueryBuilder<DB extends AnyDatabaseSchema>(state?: Partial
      * `pivotConfigRelations`); the legacy string form keeps the flat shape.
      */
     const hydratePivotRow = (row: any): any => {
+      if (row && typeof row === 'object')
+        restoreAliases([row])
       if (!row || typeof row !== 'object' || pivotConfigRelations.size === 0)
         return row
       let pivot: Record<string, unknown> | undefined
@@ -4531,6 +4626,8 @@ export function createQueryBuilder<DB extends AnyDatabaseSchema>(state?: Partial
       return row
     }
     const hydratePivotRows = (rows: any): any => {
+      if (Array.isArray(rows))
+        restoreAliases(rows)
       if (pivotConfigRelations.size === 0 || !rows) return rows
       if (Array.isArray(rows)) {
         for (let i = 0; i < rows.length; i++) hydratePivotRow(rows[i])
