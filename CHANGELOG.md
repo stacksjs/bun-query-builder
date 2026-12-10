@@ -1,3 +1,17 @@
+[Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.10...v0.6.11)
+
+## 🐛 Bug Fixes
+
+- **client**: answer SELECT aliases in the case they were written on Postgres ([18beadb](https://github.com/stacksjs/bun-query-builder/commit/18beadb)) _(by Chris <chris@stacksjs.com>)_
+
+## 🔧 Chores
+
+- release v0.6.11 ([cb55777](https://github.com/stacksjs/bun-query-builder/commit/cb55777)) _(by Chris <chris@stacksjs.com>)_
+
+## Contributors
+
+- _Chris <chris@stacksjs.com>_
+
 [Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.9...v0.6.10)
 
 ## 🐛 Bug Fixes
