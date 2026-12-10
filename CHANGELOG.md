@@ -1,3 +1,13 @@
+[Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.9...v0.6.10)
+
+## 🐛 Bug Fixes
+
+- **orm**: read bigint keys back as numbers on Postgres ([72ddf6d](https://github.com/stacksjs/bun-query-builder/commit/72ddf6d)) _(by Chris)_
+
+## Contributors
+
+- _Chris_
+
 [Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.8...v0.6.9)
 
 ## ⚡ Performance Improvements
