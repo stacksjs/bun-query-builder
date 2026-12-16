@@ -106,6 +106,8 @@ interface InferableModelDefinition {
     readonly softDeletable?: boolean | object
     readonly useAuth?: boolean | object
     readonly billable?: boolean | object
+    readonly optimisticLocking?: boolean | object
+    readonly belongsToTenant?: boolean | object
   }
   readonly belongsTo?: readonly (string | object)[] | Readonly<Record<string, string | object>>
   readonly hasMany?: readonly string[] | Readonly<Record<string, string>>
@@ -231,6 +233,8 @@ export type InferAttributes<TModel> =
         & (TDef['traits'] extends { softDeletable: true | object } ? { deleted_at: string | null } : {})
         & (TDef['traits'] extends { useAuth: true | object } ? { two_factor_secret: string | null; public_key: string | null } : {})
         & (TDef['traits'] extends { billable: true | object } ? { stripe_id: string | null } : {})
+        & (TDef['traits'] extends { optimisticLocking: true | object } ? { version: number } : {})
+        & (TDef['traits'] extends { belongsToTenant: true | object } ? { tenant_id: number | string } : {})
         & { [K in BelongsToKeys<TDef>]: number },
         DefinitionAttributeKeys<TDef>
       >

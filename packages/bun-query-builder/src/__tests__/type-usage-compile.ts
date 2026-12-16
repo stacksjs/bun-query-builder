@@ -1327,3 +1327,144 @@ const NamedLink = createModel(NamedLinkDef)
 NamedLink.with('closedBy')
 // @ts-expect-error Unknown aliases remain a type error.
 NamedLink.with('closed_by')
+
+// ---------------------------------------------------------------------------
+// 9. Strict query-builder narrowing (SqlFragment, correlated where, joins, select aliases, schema)
+// ---------------------------------------------------------------------------
+
+type NullableDB = {
+  users: {
+    columns: { id: number, name: string, email: string, bio: string | null, age: number }
+    primaryKey: 'id'
+  }
+  posts: {
+    columns: { id: number, user_id: number, title: string, published: boolean }
+    primaryKey: 'id'
+  }
+}
+
+// eslint-disable-next-line pickier/no-unused-vars
+async function _strictNarrowing(
+  qb: import('../client').QueryBuilder<NullableDB>,
+) {
+  const users = qb.selectFrom('users')
+
+  // SqlFragment rejects arbitrary plain objects and Date instances
+  // @ts-expect-error — plain object is not a SqlFragment
+  users.whereRaw({ bogus: 1 })
+  // @ts-expect-error — plain object is not valid for a numeric column
+  users.where('age', '=', { bogus: 1 })
+  // @ts-expect-error — plain object is not a valid column value in set()
+  qb.updateTable('users').set({ age: { bogus: 1 } })
+  // @ts-expect-error — unknown column in updateTable().where()
+  qb.updateTable('users').where({ nonexistent: 1 })
+
+  // TypedSelectQueryBuilder.where enforces column existence + column/value + op/value correlation
+  users.where('age', '>=', 18)
+  users.where('age', 'in', [18, 21])
+  users.where('bio', 'is', null)
+  // @ts-expect-error — unknown column
+  users.where('nonexistent', '=', 'x')
+  // @ts-expect-error — wrong value type for numeric column
+  users.where('age', '=', 'eighteen')
+  // @ts-expect-error — scalar operator rejects array
+  users.where('age', '=', [1, 2])
+  // @ts-expect-error — set operator rejects scalar
+  users.where('age', 'in', 42)
+  // @ts-expect-error — unknown column in andWhere
+  users.andWhere('nonexistent', '=', 1)
+  // @ts-expect-error — wrong value type in orWhere
+  users.orWhere('age', '=', 'nope')
+
+  // whereNull / whereNotNull narrow columns and whereNotNull removes null from selected row
+  const withBio = await users.whereNotNull('bio').first()
+  if (withBio) {
+    const bio: string = withBio.bio
+    void bio
+  }
+  // @ts-expect-error — unknown column in whereNull
+  users.whereNull('missing_col')
+  // @ts-expect-error — unknown column in whereNotNull
+  users.whereNotNull('missing_col')
+
+  // groupBy, distinctOn, whereColumn, whereDate, reorder, cursorPaginate enforce column names
+  users.groupBy('name').distinctOn('email').whereColumn('id', '=', 'age').whereDate('name', '>=', '2025-01-01').reorder('age', 'desc').cursorPaginate(10, undefined, 'id')
+  // @ts-expect-error — unknown column in groupBy
+  users.groupBy('bogus')
+  // @ts-expect-error — unknown column in distinctOn
+  users.distinctOn('bogus')
+  // @ts-expect-error — unknown column in whereColumn
+  users.whereColumn('bogus', '=', 'id')
+  // @ts-expect-error — unknown column in reorder
+  users.reorder('bogus')
+  // @ts-expect-error — unknown column in cursorPaginate
+  users.cursorPaginate(10, undefined, 'bogus')
+
+  // TJoined survives orderBy / limit / offset and powers qualified where + aliased select
+  const joined = users
+    .leftJoin('posts', 'posts.user_id', '=', 'users.id')
+    .orderBy('posts.title', 'asc')
+    .limit(10)
+    .offset(0)
+    .where('posts.published', '=', true)
+    .select?.(['users.id as user_id', 'posts.title as post_title'])
+  if (joined) {
+    const row = await joined.first()
+    if (row) {
+      const uid: number = row.user_id
+      const title: string = row.post_title
+      void [uid, title]
+      // @ts-expect-error — unselected column is absent
+      row.email
+    }
+  }
+
+  // db.select with aliased columns preserves exact inferred shape
+  const aliased = await qb.select('users', 'id', 'name as display_name').first()
+  if (aliased) {
+    const id: number = aliased.id
+    const display: string = aliased.display_name
+    void [id, display]
+  }
+
+  // selectFromSub preserves subquery row shape
+  const sub = qb.select('users', 'id', 'email')
+  const fromSub = await qb.selectFromSub(sub, 'u').first()
+  if (fromSub) {
+    const id: number = fromSub.id
+    const email: string = fromSub.email
+    void [id, email]
+  }
+
+  // db.sum / db.avg require numeric columns
+  qb.sum('users', 'age')
+  // @ts-expect-error — email is string, not numeric
+  qb.sum('users', 'email')
+
+  // Model.where / orWhere enforce array on 'in' and reject scalar on 'in'
+  Trail.orWhere('distance', 'in', [1, 2])
+  // @ts-expect-error — 'in' requires an array, not a scalar
+  Trail.where('distance', 'in', 1)
+  // @ts-expect-error — unknown cursor column
+  Trail.cursorPaginate(10, undefined, 'altitude')
+}
+
+// schema.ts DatabaseSchema infers type-based and nullable attributes without collapsing to Record<string, unknown>
+const TypeBasedModel = {
+  name: 'Widget',
+  table: 'widgets',
+  traits: { useTimestamps: true, optimisticLocking: true },
+  attributes: {
+    label: { type: 'string', fillable: true },
+    notes: { type: 'string', nullable: true },
+    weight: { default: 10 },
+  },
+} as const satisfies ModelDefinition
+
+type WidgetSchema = import('../schema').DatabaseSchema<{ Widget: typeof TypeBasedModel }>
+// eslint-disable-next-line pickier/no-unused-vars
+type _WidgetLabel = Expect<Equal<WidgetSchema['widgets']['columns']['label'], string>>
+// eslint-disable-next-line pickier/no-unused-vars
+type _WidgetNotes = Expect<Equal<WidgetSchema['widgets']['columns']['notes'], string | null>>
+// eslint-disable-next-line pickier/no-unused-vars
+type _WidgetVersion = Expect<Equal<WidgetSchema['widgets']['columns']['version'], number>>

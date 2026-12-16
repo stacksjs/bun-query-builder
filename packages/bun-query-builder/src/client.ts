@@ -23,8 +23,8 @@ import { countPlaceholders, FALSE_PREDICATE, mapPlaceholders, quoteIdentifierFor
 export { resetConnection, resolveLibSQLTarget }
 
 // Type guard for raw SQL expressions
-interface RawExpression {
-  raw: string
+export interface RawExpression {
+  readonly raw: string
 }
 
 function isRawExpression(expr: unknown): expr is RawExpression {
@@ -1153,13 +1153,31 @@ export interface WhereRaw {
  *
  * See stacksjs/stacks#1858 Q-3.
  */
-export type SqlFragment = object
+export type SqlFragment =
+  | RawExpression
+  | BoundSqlFragment
+  | { readonly sql: string, readonly parameters?: readonly unknown[] }
+  | { readonly raw: () => string }
 
-type WhereValue<T> = T | T[] | SqlFragment
+type SetWhereOperator = 'in' | 'not in'
+type NullWhereOperator = 'is' | 'is not'
+type ScalarWhereOperator = Exclude<WhereOperator, SetWhereOperator | NullWhereOperator>
+
+type WhereValue<T> = T | readonly T[] | SqlFragment
+
+type WhereValueForOperator<V, Op extends WhereOperator> =
+  Op extends SetWhereOperator ? readonly V[] :
+    Op extends NullWhereOperator ? null | boolean :
+      V | SqlFragment
 
 export type WhereExpression<TableColumns> =
   | Partial<{ [K in keyof TableColumns & string]: WhereValue<TableColumns[K]> }>
-  | { [K in keyof TableColumns & string]: [key: K, op: WhereOperator, value: WhereValue<TableColumns[K]>] }[keyof TableColumns & string]
+  | {
+    [K in keyof TableColumns & string]:
+      | [key: K, op: SetWhereOperator, value: readonly TableColumns[K][]]
+      | [key: K, op: NullWhereOperator, value: null | boolean]
+      | [key: K, op: ScalarWhereOperator, value: TableColumns[K] | SqlFragment]
+  }[keyof TableColumns & string]
   | WhereRaw
 
 /**
@@ -1226,6 +1244,80 @@ type NumericColumnName<Columns> = {
 type JoinColumn<DB extends AnyDatabaseSchema, TTables extends string> = TTables extends any
   ? `${TTables}.${keyof DB[TTables]['columns'] & string}`
   : never
+
+type TableOrJoinedColumn<
+  DB extends AnyDatabaseSchema,
+  TTable extends keyof DB & string,
+  TJoined extends string,
+> = ColumnName<DB, TTable> | JoinColumn<DB, TJoined>
+
+type ColumnValueOf<
+  DB extends AnyDatabaseSchema,
+  TTable extends keyof DB & string,
+  TJoined extends string,
+  K extends string,
+> = K extends keyof DB[TTable]['columns']
+  ? DB[TTable]['columns'][K]
+  : K extends `${infer T extends TJoined & keyof DB & string}.${infer C}`
+    ? C extends keyof DB[T]['columns']
+      ? DB[T]['columns'][C]
+      : unknown
+    : unknown
+
+type JsonColumnPath<
+  DB extends AnyDatabaseSchema,
+  TTable extends keyof DB & string,
+  TJoined extends string,
+> = `${TableOrJoinedColumn<DB, TTable, TJoined>}${'' | `.${string}` | `->${string}`}`
+
+type UnionToIntersection<U> =
+  (U extends unknown ? (k: U) => void : never) extends (k: infer I) => void ? I : never
+
+type Simplify<T> = { [K in keyof T]: T[K] } & {}
+
+type ParseJoinedSelectRest<
+  DB extends AnyDatabaseSchema,
+  T extends keyof DB & string,
+  Rest extends string,
+> = Rest extends `${infer C} as ${infer A}`
+  ? C extends keyof DB[T]['columns'] & string ? { [P in A]: DB[T]['columns'][C] } : Record<string, unknown>
+  : Rest extends `${infer C} AS ${infer A}`
+    ? C extends keyof DB[T]['columns'] & string ? { [P in A]: DB[T]['columns'][C] } : Record<string, unknown>
+    : Rest extends keyof DB[T]['columns'] & string
+      ? { [P in Rest]: DB[T]['columns'][Rest] }
+      : Record<string, unknown>
+
+type ParseSelectItem<
+  DB extends AnyDatabaseSchema,
+  TTable extends keyof DB & string,
+  TJoined extends string,
+  S extends string,
+> = S extends `${infer T extends TJoined & keyof DB & string}.${infer Rest}`
+  ? ParseJoinedSelectRest<DB, T, Rest>
+  : S extends `${infer C extends keyof DB[TTable]['columns'] & string} as ${infer A}`
+    ? { [P in A]: DB[TTable]['columns'][C] }
+    : S extends `${infer C extends keyof DB[TTable]['columns'] & string} AS ${infer A}`
+      ? { [P in A]: DB[TTable]['columns'][C] }
+      : S extends keyof DB[TTable]['columns'] & string
+        ? { [P in S]: DB[TTable]['columns'][S] }
+        : Record<string, unknown>
+
+type SelectableColumnExpr<
+  DB extends AnyDatabaseSchema,
+  TTable extends keyof DB & string,
+  TJoined extends string,
+> =
+  | ColumnName<DB, TTable>
+  | `${ColumnName<DB, TTable>} as ${string}`
+  | `${ColumnName<DB, TTable>} AS ${string}`
+  | JoinColumn<DB, TJoined>
+  | `${JoinColumn<DB, TJoined>} as ${string}`
+  | `${JoinColumn<DB, TJoined>} AS ${string}`
+
+type NarrowNotNullColumn<TSelected, K extends string> =
+  K extends keyof TSelected
+    ? { [P in keyof TSelected]: P extends K ? NonNullable<TSelected[P]> : TSelected[P] }
+    : TSelected
 
 /**
  * # `TableRelationName<DB, TTable>`
@@ -1328,34 +1420,52 @@ export type TypedSelectQueryBuilder<
 > & _TypedDynamicWhereMethods<DB, TTable, TSelected, TJoined, TSql>
 & {
   toSQL: () => TSql
-  where: (<K extends keyof DB[TTable]['columns'] & string>(
-    expr: Record<K, DB[TTable]['columns'][K]>,
-  ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} WHERE ${K} = ?`>) & (<K extends keyof DB[TTable]['columns'] & string, OP extends WhereOperator>(
-    expr: [K, OP, WhereValue<DB[TTable]['columns'][K]>],
-  ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} WHERE ${K} ${Uppercase<OP>} ${OP extends 'in' | 'not in' ? '(?)' : '?'}`>) & ((
-    expr: WhereExpression<DB[TTable]['columns']> | string | BoundSqlFragment,
-    op?: WhereOperator,
-    value?: WhereValue<DB[TTable]['columns'][keyof DB[TTable]['columns'] & string]>,
-  ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} WHERE ${string}`>)
-  andWhere: (<K extends keyof DB[TTable]['columns'] & string>(
-    expr: Record<K, DB[TTable]['columns'][K]>,
-  ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} AND ${K} = ?`>) & (<K extends keyof DB[TTable]['columns'] & string, OP extends WhereOperator>(
-    expr: [K, OP, WhereValue<DB[TTable]['columns'][K]>],
-  ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} AND ${K} ${Uppercase<OP>} ${OP extends 'in' | 'not in' ? '(?)' : '?'}`>) & ((
-    expr: WhereExpression<DB[TTable]['columns']> | string | BoundSqlFragment,
-    op?: WhereOperator,
-    value?: WhereValue<DB[TTable]['columns'][keyof DB[TTable]['columns'] & string]>,
-  ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} AND ${string}`>)
-  orWhere: (<K extends keyof DB[TTable]['columns'] & string>(
-    expr: Record<K, DB[TTable]['columns'][K]>,
-  ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} OR ${K} = ?`>) & (<K extends keyof DB[TTable]['columns'] & string, OP extends WhereOperator>(
-    expr: [K, OP, WhereValue<DB[TTable]['columns'][K]>],
-  ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} OR ${K} ${Uppercase<OP>} ${OP extends 'in' | 'not in' ? '(?)' : '?'}`>) & ((
-    expr: WhereExpression<DB[TTable]['columns']> | string | BoundSqlFragment,
-    op?: WhereOperator,
-    value?: WhereValue<DB[TTable]['columns'][keyof DB[TTable]['columns'] & string]>,
-  ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} OR ${string}`>)
-  orderBy: <C extends keyof DB[TTable]['columns'] & string, D extends 'asc' | 'desc' = 'asc'>(
+  where:
+    (<K extends keyof DB[TTable]['columns'] & string>(
+      expr: Record<K, DB[TTable]['columns'][K] | readonly DB[TTable]['columns'][K][] | SqlFragment>,
+    ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} WHERE ${K} = ?`>)
+    & (<K extends keyof DB[TTable]['columns'] & string, OP extends WhereOperator>(
+      expr: [K, OP, WhereValueForOperator<DB[TTable]['columns'][K], OP>],
+    ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} WHERE ${K} ${Uppercase<OP>} ${OP extends 'in' | 'not in' ? '(?)' : '?'}`>)
+    & (<K extends TableOrJoinedColumn<DB, TTable, TJoined>, OP extends WhereOperator>(
+      column: K,
+      op: OP,
+      value: WhereValueForOperator<ColumnValueOf<DB, TTable, TJoined, K>, OP>,
+    ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} WHERE ${K} ${Uppercase<OP>} ${OP extends 'in' | 'not in' ? '(?)' : '?'}`>)
+    & ((
+      expr: WhereExpression<DB[TTable]['columns']> | BoundSqlFragment,
+    ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} WHERE ${string}`>)
+  andWhere:
+    (<K extends keyof DB[TTable]['columns'] & string>(
+      expr: Record<K, DB[TTable]['columns'][K] | readonly DB[TTable]['columns'][K][] | SqlFragment>,
+    ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} AND ${K} = ?`>)
+    & (<K extends keyof DB[TTable]['columns'] & string, OP extends WhereOperator>(
+      expr: [K, OP, WhereValueForOperator<DB[TTable]['columns'][K], OP>],
+    ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} AND ${K} ${Uppercase<OP>} ${OP extends 'in' | 'not in' ? '(?)' : '?'}`>)
+    & (<K extends TableOrJoinedColumn<DB, TTable, TJoined>, OP extends WhereOperator>(
+      column: K,
+      op: OP,
+      value: WhereValueForOperator<ColumnValueOf<DB, TTable, TJoined, K>, OP>,
+    ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} AND ${K} ${Uppercase<OP>} ${OP extends 'in' | 'not in' ? '(?)' : '?'}`>)
+    & ((
+      expr: WhereExpression<DB[TTable]['columns']> | BoundSqlFragment,
+    ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} AND ${string}`>)
+  orWhere:
+    (<K extends keyof DB[TTable]['columns'] & string>(
+      expr: Record<K, DB[TTable]['columns'][K] | readonly DB[TTable]['columns'][K][] | SqlFragment>,
+    ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} OR ${K} = ?`>)
+    & (<K extends keyof DB[TTable]['columns'] & string, OP extends WhereOperator>(
+      expr: [K, OP, WhereValueForOperator<DB[TTable]['columns'][K], OP>],
+    ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} OR ${K} ${Uppercase<OP>} ${OP extends 'in' | 'not in' ? '(?)' : '?'}`>)
+    & (<K extends TableOrJoinedColumn<DB, TTable, TJoined>, OP extends WhereOperator>(
+      column: K,
+      op: OP,
+      value: WhereValueForOperator<ColumnValueOf<DB, TTable, TJoined, K>, OP>,
+    ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} OR ${K} ${Uppercase<OP>} ${OP extends 'in' | 'not in' ? '(?)' : '?'}`>)
+    & ((
+      expr: WhereExpression<DB[TTable]['columns']> | BoundSqlFragment,
+    ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} OR ${string}`>)
+  orderBy: <C extends TableOrJoinedColumn<DB, TTable, TJoined>, D extends 'asc' | 'desc' = 'asc'>(
     column: C,
     direction?: D,
   ) => TypedSelectQueryBuilder<DB, TTable, TSelected, TJoined, `${TSql} ORDER BY ${C} ${D}`>
@@ -1405,7 +1515,7 @@ export interface BaseSelectQueryBuilder<
    * const sql = db.selectFrom('users').distinctOn('email', 'name').toSQL()
    * ```
    */
-  distinctOn: (...columns: (keyof DB[TTable]['columns'] & string | string)[]) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  distinctOn: (...columns: TableOrJoinedColumn<DB, TTable, TJoined>[]) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `selectRaw`
    *
@@ -1430,11 +1540,14 @@ export interface BaseSelectQueryBuilder<
    * const sqlText = db.selectFrom('users').where({ id: 1 }).toSQL()
    * ```
    */
-  where: <K extends keyof DB[TTable]['columns'] & string>(
-    expr: WhereExpression<DB[TTable]['columns']> | K | BoundSqlFragment,
-    op?: WhereOperator,
-    value?: WhereValue<DB[TTable]['columns'][K]>,
-  ) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  where: {
+    <K extends TableOrJoinedColumn<DB, TTable, TJoined>, OP extends WhereOperator>(
+      column: K,
+      op: OP,
+      value: WhereValueForOperator<ColumnValueOf<DB, TTable, TJoined, K>, OP>,
+    ): SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+    (expr: WhereExpression<DB[TTable]['columns']> | BoundSqlFragment): SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  }
   /**
    * # `whereRaw`
    *
@@ -1458,7 +1571,7 @@ export interface BaseSelectQueryBuilder<
    * const sqlText = db.selectFrom('users').whereColumn('a', '=', 'b').toSQL()
    * ```
    */
-  whereColumn: (left: string, op: WhereOperator, right: string) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  whereColumn: (left: TableOrJoinedColumn<DB, TTable, TJoined>, op: WhereOperator, right: TableOrJoinedColumn<DB, TTable, TJoined>) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `orWhereColumn`
    *
@@ -1470,7 +1583,7 @@ export interface BaseSelectQueryBuilder<
    * const sqlText = db.selectFrom('users').orWhereColumn('a', '!=', 'b').toSQL()
    * ```
    */
-  orWhereColumn: (left: string, op: WhereOperator, right: string) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  orWhereColumn: (left: TableOrJoinedColumn<DB, TTable, TJoined>, op: WhereOperator, right: TableOrJoinedColumn<DB, TTable, TJoined>) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `whereIn`
    *
@@ -1482,7 +1595,7 @@ export interface BaseSelectQueryBuilder<
    * const sqlText = db.selectFrom('users').whereIn('id', db.selectFrom('admins').selectRaw(raw`id`)).toSQL()
    * ```
    */
-  whereIn: <K extends keyof DB[TTable]['columns'] & string>(column: K, values: DB[TTable]['columns'][K][] | { toSQL: () => string }) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  whereIn: <K extends TableOrJoinedColumn<DB, TTable, TJoined>>(column: K, values: readonly ColumnValueOf<DB, TTable, TJoined, K>[] | { toSQL: () => string }) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `orWhereIn`
    *
@@ -1494,7 +1607,7 @@ export interface BaseSelectQueryBuilder<
    * const sqlText = db.selectFrom('users').orWhereIn('id', [1, 2]).toSQL()
    * ```
    */
-  orWhereIn: <K extends keyof DB[TTable]['columns'] & string>(column: K, values: DB[TTable]['columns'][K][] | { toSQL: () => string }) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  orWhereIn: <K extends TableOrJoinedColumn<DB, TTable, TJoined>>(column: K, values: readonly ColumnValueOf<DB, TTable, TJoined, K>[] | { toSQL: () => string }) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `whereNotIn`
    *
@@ -1506,7 +1619,7 @@ export interface BaseSelectQueryBuilder<
    * const sqlText = db.selectFrom('users').whereNotIn('id', [4, 5]).toSQL()
    * ```
    */
-  whereNotIn: <K extends keyof DB[TTable]['columns'] & string>(column: K, values: DB[TTable]['columns'][K][] | { toSQL: () => string }) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  whereNotIn: <K extends TableOrJoinedColumn<DB, TTable, TJoined>>(column: K, values: readonly ColumnValueOf<DB, TTable, TJoined, K>[] | { toSQL: () => string }) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `orWhereNotIn`
    *
@@ -1518,7 +1631,7 @@ export interface BaseSelectQueryBuilder<
    * const sqlText = db.selectFrom('users').orWhereNotIn('role', ['banned']).toSQL()
    * ```
    */
-  orWhereNotIn: <K extends keyof DB[TTable]['columns'] & string>(column: K, values: DB[TTable]['columns'][K][] | { toSQL: () => string }) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  orWhereNotIn: <K extends TableOrJoinedColumn<DB, TTable, TJoined>>(column: K, values: readonly ColumnValueOf<DB, TTable, TJoined, K>[] | { toSQL: () => string }) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   // convenience like wrappers
   /**
    * # `whereLike`
@@ -1600,13 +1713,13 @@ export interface BaseSelectQueryBuilder<
    */
   orWhereGroup: (callback: (builder: SelectQueryBuilder<DB, TTable, TSelected, TJoined>) => unknown) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /** OR-connected counterpart of `whereNull`. */
-  orWhereNull: (column: keyof DB[TTable]['columns'] & string) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  orWhereNull: (column: TableOrJoinedColumn<DB, TTable, TJoined>) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /** OR-connected counterpart of `whereNotNull`. */
-  orWhereNotNull: (column: keyof DB[TTable]['columns'] & string) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  orWhereNotNull: (column: TableOrJoinedColumn<DB, TTable, TJoined>) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /** OR-connected counterpart of `whereBetween`. */
-  orWhereBetween: <K extends keyof DB[TTable]['columns'] & string>(column: K, start: DB[TTable]['columns'][K], end: DB[TTable]['columns'][K]) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  orWhereBetween: <K extends TableOrJoinedColumn<DB, TTable, TJoined>>(column: K, start: ColumnValueOf<DB, TTable, TJoined, K>, end: ColumnValueOf<DB, TTable, TJoined, K>) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /** OR-connected counterpart of `whereExists`. */
-  orWhereExists: (subquery: { toSQL: () => any }) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  orWhereExists: (subquery: { toSQL: () => string }) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * OR-connected counterpart of `whereRaw`.
    *
@@ -1626,7 +1739,7 @@ export interface BaseSelectQueryBuilder<
    * const sqlText = db.selectFrom('users').whereAny(['email', 'username'], 'like', 'a%').toSQL()
    * ```
    */
-  whereAny: <K extends keyof DB[TTable]['columns'] & string>(columns: K[], op: WhereOperator, value: DB[TTable]['columns'][K]) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  whereAny: <K extends TableOrJoinedColumn<DB, TTable, TJoined>, OP extends WhereOperator>(columns: readonly K[], op: OP, value: WhereValueForOperator<ColumnValueOf<DB, TTable, TJoined, K>, OP>) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `whereAll`
    *
@@ -1638,7 +1751,7 @@ export interface BaseSelectQueryBuilder<
    * const sqlText = db.selectFrom('users').whereAll(['a', 'b'], '=', 1).toSQL()
    * ```
    */
-  whereAll: <K extends keyof DB[TTable]['columns'] & string>(columns: K[], op: WhereOperator, value: DB[TTable]['columns'][K]) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  whereAll: <K extends TableOrJoinedColumn<DB, TTable, TJoined>, OP extends WhereOperator>(columns: readonly K[], op: OP, value: WhereValueForOperator<ColumnValueOf<DB, TTable, TJoined, K>, OP>) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `whereNone`
    *
@@ -1650,7 +1763,7 @@ export interface BaseSelectQueryBuilder<
    * const sqlText = db.selectFrom('users').whereNone(['a'], '!=', 1).toSQL()
    * ```
    */
-  whereNone: <K extends keyof DB[TTable]['columns'] & string>(columns: K[], op: WhereOperator, value: DB[TTable]['columns'][K]) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  whereNone: <K extends TableOrJoinedColumn<DB, TTable, TJoined>, OP extends WhereOperator>(columns: readonly K[], op: OP, value: WhereValueForOperator<ColumnValueOf<DB, TTable, TJoined, K>, OP>) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `whereNested`
    *
@@ -1689,7 +1802,7 @@ export interface BaseSelectQueryBuilder<
    * const sqlText = db.selectFrom('users').whereDate('created_at', '<', new Date()).toSQL()
    * ```
    */
-  whereDate: (column: string, op: WhereOperator, date: string | Date) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  whereDate: (column: TableOrJoinedColumn<DB, TTable, TJoined>, op: WhereOperator, date: string | Date) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `whereBetween`
    *
@@ -1725,9 +1838,9 @@ export interface BaseSelectQueryBuilder<
    * const sqlText = db.selectFrom('posts').whereJsonContains('meta', { published: true }).toSQL()
    * ```
    */
-  whereJsonContains: (column: string, json: unknown) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  whereJsonContains: (column: TableOrJoinedColumn<DB, TTable, TJoined>, json: unknown) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /** JSON path comparison across dialects */
-  whereJsonPath?: (path: string, op: WhereOperator, value: unknown) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  whereJsonPath?: (path: JsonColumnPath<DB, TTable, TJoined>, op: WhereOperator, value: unknown) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `andWhere`
    *
@@ -1739,11 +1852,14 @@ export interface BaseSelectQueryBuilder<
    * const sqlText = db.selectFrom('users').where({ active: true }).andWhere({ email_verified: true }).toSQL()
    * ```
    */
-  andWhere: <K extends keyof DB[TTable]['columns'] & string>(
-    expr: WhereExpression<DB[TTable]['columns']> | K | BoundSqlFragment,
-    op?: WhereOperator,
-    value?: WhereValue<DB[TTable]['columns'][K]>,
-  ) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  andWhere: {
+    <K extends TableOrJoinedColumn<DB, TTable, TJoined>, OP extends WhereOperator>(
+      column: K,
+      op: OP,
+      value: WhereValueForOperator<ColumnValueOf<DB, TTable, TJoined, K>, OP>,
+    ): SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+    (expr: WhereExpression<DB[TTable]['columns']> | BoundSqlFragment): SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  }
   /**
    * # `orWhere`
    *
@@ -1755,11 +1871,14 @@ export interface BaseSelectQueryBuilder<
    * const sqlText = db.selectFrom('users').orWhere(['id', 'in', [1,2,3]]).toSQL()
    * ```
    */
-  orWhere: <K extends keyof DB[TTable]['columns'] & string>(
-    expr: WhereExpression<DB[TTable]['columns']> | K | BoundSqlFragment,
-    op?: WhereOperator,
-    value?: WhereValue<DB[TTable]['columns'][K]>,
-  ) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  orWhere: {
+    <K extends TableOrJoinedColumn<DB, TTable, TJoined>, OP extends WhereOperator>(
+      column: K,
+      op: OP,
+      value: WhereValueForOperator<ColumnValueOf<DB, TTable, TJoined, K>, OP>,
+    ): SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+    (expr: WhereExpression<DB[TTable]['columns']> | BoundSqlFragment): SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  }
   /**
    * # `orderBy`
    *
@@ -1781,7 +1900,7 @@ export interface BaseSelectQueryBuilder<
    * const sql = db.selectFrom('users').orderBy('id').toSQL()
    * ```
    */
-  orderBy: (column: ColumnName<DB, TTable>, direction?: SortDirection) => SelectQueryBuilder<DB, TTable, TSelected>
+  orderBy: (column: TableOrJoinedColumn<DB, TTable, TJoined>, direction?: SortDirection) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `orderByDesc`
    *
@@ -1795,7 +1914,7 @@ export interface BaseSelectQueryBuilder<
    * const sql = db.selectFrom('users').orderByDesc('id').toSQL()
    * ```
    */
-  orderByDesc: (column: ColumnName<DB, TTable>) => SelectQueryBuilder<DB, TTable, TSelected>
+  orderByDesc: (column: TableOrJoinedColumn<DB, TTable, TJoined>) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `inRandomOrder`
    *
@@ -1819,7 +1938,7 @@ export interface BaseSelectQueryBuilder<
    * const rows = await db.selectFrom('users').reorder('name', 'asc').get()
    * ```
    */
-  reorder: (column: string, direction?: 'asc' | 'desc') => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  reorder: (column: TableOrJoinedColumn<DB, TTable, TJoined>, direction?: 'asc' | 'desc') => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `latest`
    *
@@ -1831,7 +1950,7 @@ export interface BaseSelectQueryBuilder<
    * const sql = db.selectFrom('users').latest('created_at').toSQL()
    * ```
    */
-  latest: (column?: keyof DB[TTable]['columns'] & string) => SelectQueryBuilder<DB, TTable, TSelected>
+  latest: (column?: TableOrJoinedColumn<DB, TTable, TJoined>) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `oldest`
    *
@@ -1843,7 +1962,7 @@ export interface BaseSelectQueryBuilder<
    * const sql = db.selectFrom('users').oldest('created_at').toSQL()
    * ```
    */
-  oldest: (column?: keyof DB[TTable]['columns'] & string) => SelectQueryBuilder<DB, TTable, TSelected>
+  oldest: (column?: TableOrJoinedColumn<DB, TTable, TJoined>) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `limit`
    *
@@ -1855,7 +1974,7 @@ export interface BaseSelectQueryBuilder<
    * const sql = db.selectFrom('users').limit(5).toSQL()
    * ```
    */
-  limit: (n: number) => SelectQueryBuilder<DB, TTable, TSelected>
+  limit: (n: number) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `offset`
    *
@@ -1867,7 +1986,7 @@ export interface BaseSelectQueryBuilder<
    * const sql = db.selectFrom('users').offset(20).toSQL()
    * ```
    */
-  offset: (n: number) => SelectQueryBuilder<DB, TTable, TSelected>
+  offset: (n: number) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /** Apply a timeout (ms) for this query (cancel on expiration). */
   withTimeout?: (ms: number) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /** Attach an AbortSignal to cancel this query when aborted. */
@@ -1912,7 +2031,7 @@ export interface BaseSelectQueryBuilder<
    * const rows = await db.selectFrom('users').groupBy('role', 'status').get()
    * ```
    */
-  groupBy: (...columns: (keyof DB[TTable]['columns'] & string | string)[]) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  groupBy: (...columns: TableOrJoinedColumn<DB, TTable, TJoined>[]) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `groupByRaw`
    *
@@ -1960,18 +2079,24 @@ export interface BaseSelectQueryBuilder<
    * const rows = await db.selectFrom('users').addSelect('email').get()
    * ```
    */
-  addSelect: (...columns: ((keyof DB[TTable]['columns'] & string) | string | SqlFragment)[]) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  addSelect: <S extends SelectableColumnExpr<DB, TTable, TJoined>>(...columns: (S | SqlFragment)[]) => SelectQueryBuilder<
+    DB,
+    TTable,
+    [S] extends [never] ? TSelected : Simplify<TSelected & UnionToIntersection<ParseSelectItem<DB, TTable, TJoined, S>>>,
+    TJoined
+  >
   select?: {
     /**
      * # `select(columns)`
      *
-     * Restrict the SELECT list to the given columns. When every entry is a
-     * plain column name the result row type narrows to exactly those
-     * columns — `get()`, `first()`, `value()`, `pluck()` all follow.
+     * Restrict the SELECT list to the given columns. Plain column names,
+     * `col as alias`, `table.col`, and `table.col as alias` all narrow the
+     * result row type statically.
      */
-    <K extends keyof DB[TTable]['columns'] & string>(columns: K[]): SelectQueryBuilder<DB, TTable, Pick<DB[TTable]['columns'], K>, TJoined>
+    <K extends keyof DB[TTable]['columns'] & string>(columns: readonly K[]): SelectQueryBuilder<DB, TTable, Pick<DB[TTable]['columns'], K>, TJoined>
+    <const S extends SelectableColumnExpr<DB, TTable, TJoined>>(columns: readonly S[]): SelectQueryBuilder<DB, TTable, Simplify<UnionToIntersection<ParseSelectItem<DB, TTable, TJoined, S>>>, TJoined>
     /** Raw/aliased select lists keep the current row type. */
-    (columns: string | SqlFragment | (string | SqlFragment)[]): SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+    (columns: string | SqlFragment | readonly (string | SqlFragment)[]): SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   }
   selectAll?: {
     /**
@@ -2083,7 +2208,7 @@ export interface BaseSelectQueryBuilder<
    * const sql = db.selectFrom('users').whereNull('deleted_at').toSQL()
    * ```
    */
-  whereNull?: (column: string) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  whereNull: (column: TableOrJoinedColumn<DB, TTable, TJoined>) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `whereNotNull`
    *
@@ -2095,7 +2220,7 @@ export interface BaseSelectQueryBuilder<
    * const sql = db.selectFrom('users').whereNotNull('deleted_at').toSQL()
    * ```
    */
-  whereNotNull?: (column: string) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  whereNotNull: <K extends TableOrJoinedColumn<DB, TTable, TJoined>>(column: K) => SelectQueryBuilder<DB, TTable, NarrowNotNullColumn<TSelected, K>, TJoined>
   // whereBetween intentionally omitted here because it is declared above as required
   /**
    * # `whereExists`
@@ -2121,7 +2246,7 @@ export interface BaseSelectQueryBuilder<
    * const sql = db.selectFrom('posts').whereJsonDoesntContain('tags', ['spam']).toSQL()
    * ```
    */
-  whereJsonDoesntContain?: (column: string, json: unknown) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  whereJsonDoesntContain?: (column: TableOrJoinedColumn<DB, TTable, TJoined>, json: unknown) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `whereJsonContainsKey`
    *
@@ -2133,7 +2258,7 @@ export interface BaseSelectQueryBuilder<
    * const sql = db.selectFrom('posts').whereJsonContainsKey('meta.tags').toSQL()
    * ```
    */
-  whereJsonContainsKey?: (path: string) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  whereJsonContainsKey?: (path: JsonColumnPath<DB, TTable, TJoined>) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `whereJsonDoesntContainKey`
    *
@@ -2145,7 +2270,7 @@ export interface BaseSelectQueryBuilder<
    * const sql = db.selectFrom('posts').whereJsonDoesntContainKey('meta.archived').toSQL()
    * ```
    */
-  whereJsonDoesntContainKey?: (path: string) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  whereJsonDoesntContainKey?: (path: JsonColumnPath<DB, TTable, TJoined>) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /**
    * # `whereJsonLength`
    *
@@ -2157,7 +2282,7 @@ export interface BaseSelectQueryBuilder<
    * const sql = db.selectFrom('posts').whereJsonLength('tags', 0).toSQL()
    * ```
    */
-  whereJsonLength?: (path: string, opOrLen: WhereOperator | number, len?: number) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  whereJsonLength?: (path: JsonColumnPath<DB, TTable, TJoined>, opOrLen: WhereOperator | number, len?: number) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   // relations
   /**
    * # `with`
@@ -2402,7 +2527,7 @@ export interface BaseSelectQueryBuilder<
    * const page2 = await db.selectFrom('users').cursorPaginate(10, page1.meta.nextCursor)
    * ```
    */
-  cursorPaginate: (perPage: number, cursor?: string | number, column?: string, direction?: 'asc' | 'desc') => { data: SelectedRow<DB, TTable, TSelected>[], meta: { perPage: number, nextCursor: string | number | null } }
+  cursorPaginate: (perPage: number, cursor?: string | number, column?: TableOrJoinedColumn<DB, TTable, TJoined>, direction?: 'asc' | 'desc') => { data: SelectedRow<DB, TTable, TSelected>[], meta: { perPage: number, nextCursor: string | number | null } }
   /**
    * # `chunk`
    *
@@ -2622,9 +2747,9 @@ export interface BaseSelectQueryBuilder<
   /** Enable query result caching with TTL in milliseconds (default 60000ms / 1 minute). */
   cache?: (ttlMs?: number) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
   /** Window function helpers */
-  rowNumber?: (alias?: string, partitionBy?: string | string[], orderBy?: [string, 'asc' | 'desc'][]) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
-  denseRank?: (alias?: string, partitionBy?: string | string[], orderBy?: [string, 'asc' | 'desc'][]) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
-  rank?: (alias?: string, partitionBy?: string | string[], orderBy?: [string, 'asc' | 'desc'][]) => SelectQueryBuilder<DB, TTable, TSelected, TJoined>
+  rowNumber?: <A extends string = 'row_number'>(alias?: A, partitionBy?: TableOrJoinedColumn<DB, TTable, TJoined> | readonly TableOrJoinedColumn<DB, TTable, TJoined>[], orderBy?: readonly [TableOrJoinedColumn<DB, TTable, TJoined>, 'asc' | 'desc'][]) => SelectQueryBuilder<DB, TTable, Simplify<TSelected & Record<A, number>>, TJoined>
+  denseRank?: <A extends string = 'dense_rank'>(alias?: A, partitionBy?: TableOrJoinedColumn<DB, TTable, TJoined> | readonly TableOrJoinedColumn<DB, TTable, TJoined>[], orderBy?: readonly [TableOrJoinedColumn<DB, TTable, TJoined>, 'asc' | 'desc'][]) => SelectQueryBuilder<DB, TTable, Simplify<TSelected & Record<A, number>>, TJoined>
+  rank?: <A extends string = 'rank'>(alias?: A, partitionBy?: TableOrJoinedColumn<DB, TTable, TJoined> | readonly TableOrJoinedColumn<DB, TTable, TJoined>[], orderBy?: readonly [TableOrJoinedColumn<DB, TTable, TJoined>, 'asc' | 'desc'][]) => SelectQueryBuilder<DB, TTable, Simplify<TSelected & Record<A, number>>, TJoined>
 }
 
 export type SelectQueryBuilder<
@@ -2716,11 +2841,14 @@ export interface UpdateQueryBuilder<DB extends AnyDatabaseSchema, TTable extends
    * writes were left behind, so the same call that worked on a read failed on
    * an update - which reads as a bug in the caller rather than in the builder.
    */
-  where: <K extends keyof DB[TTable]['columns'] & string>(
-    expr: WhereExpression<DB[TTable]['columns']> | K | SqlFragment,
-    op?: WhereOperator,
-    value?: WhereValue<DB[TTable]['columns'][K]>,
-  ) => UpdateQueryBuilder<DB, TTable>
+  where: {
+    <K extends keyof DB[TTable]['columns'] & string, OP extends WhereOperator>(
+      column: K,
+      op: OP,
+      value: WhereValueForOperator<DB[TTable]['columns'][K], OP>,
+    ): UpdateQueryBuilder<DB, TTable>
+    (expr: WhereExpression<DB[TTable]['columns']> | BoundSqlFragment): UpdateQueryBuilder<DB, TTable>
+  }
   /**
    * # `whereNull`
    *
@@ -2804,11 +2932,14 @@ export interface DeleteQueryBuilder<DB extends AnyDatabaseSchema, TTable extends
    * text - it is not a bound parameter, and a DELETE is the one statement where
    * an injected operator is unrecoverable.
    */
-  where: <K extends keyof DB[TTable]['columns'] & string>(
-    expr: WhereExpression<DB[TTable]['columns']> | K | BoundSqlFragment,
-    op?: WhereOperator,
-    value?: WhereValue<DB[TTable]['columns'][K]>,
-  ) => DeleteQueryBuilder<DB, TTable>
+  where: {
+    <K extends keyof DB[TTable]['columns'] & string, OP extends WhereOperator>(
+      column: K,
+      op: OP,
+      value: WhereValueForOperator<DB[TTable]['columns'][K], OP>,
+    ): DeleteQueryBuilder<DB, TTable>
+    (expr: WhereExpression<DB[TTable]['columns']> | BoundSqlFragment): DeleteQueryBuilder<DB, TTable>
+  }
   /**
    * # `whereNull`
    *
@@ -2944,6 +3075,11 @@ export interface QueryBuilder<DB extends AnyDatabaseSchema> {
       table: TTable,
       ...columns: K[]
     ): SelectQueryBuilder<DB, TTable, Pick<DB[TTable]['columns'], K>>
+    /** Aliased column expressions (`col as alias`) narrow the result rows statically. */
+    <TTable extends keyof DB & string, const S extends SelectableColumnExpr<DB, TTable, TTable>>(
+      table: TTable,
+      ...columns: S[]
+    ): SelectQueryBuilder<DB, TTable, Simplify<UnionToIntersection<ParseSelectItem<DB, TTable, TTable, S>>>>
     /** Raw `expr as alias` entries fall back to untyped rows. */
     <TTable extends keyof DB & string>(
       table: TTable,
@@ -3021,7 +3157,13 @@ export interface QueryBuilder<DB extends AnyDatabaseSchema> {
    * const sql = db.selectFromSub(sub, 'u').toSQL()
    * ```
    */
-  selectFromSub: (sub: { toSQL: () => string }, alias: string) => SelectQueryBuilder<DB, keyof DB & string, Record<string, unknown>>
+  selectFromSub: {
+    <TRow extends Record<string, unknown>, TAlias extends string>(
+      sub: { toSQL: () => string, readonly row: TRow },
+      alias: TAlias,
+    ): SelectQueryBuilder<DB & Record<TAlias, { columns: TRow, primaryKey: never }>, TAlias, TRow, TAlias>
+    (sub: { toSQL: () => string }, alias: string): SelectQueryBuilder<DB, keyof DB & string, Record<string, unknown>>
+  }
   /**
    * # `sql`
    *
@@ -3209,8 +3351,8 @@ finally { reserved.release() }
   transactional: <TArgs extends unknown[], R>(fn: (tx: QueryBuilder<DB>, ...args: TArgs) => R, options?: TransactionOptions) => (...args: TArgs) => R
   // aggregates
   count: <TTable extends keyof DB & string>(table: TTable, column?: keyof DB[TTable]['columns'] & string) => number
-  sum: <TTable extends keyof DB & string>(table: TTable, column: keyof DB[TTable]['columns'] & string) => number
-  avg: <TTable extends keyof DB & string>(table: TTable, column: keyof DB[TTable]['columns'] & string) => number
+  sum: <TTable extends keyof DB & string>(table: TTable, column: NumericColumnName<DB[TTable]['columns']>) => number
+  avg: <TTable extends keyof DB & string>(table: TTable, column: NumericColumnName<DB[TTable]['columns']>) => number
   min: <TTable extends keyof DB & string, K extends keyof DB[TTable]['columns'] & string>(table: TTable, column: K) => DB[TTable]['columns'][K] | null
   max: <TTable extends keyof DB & string, K extends keyof DB[TTable]['columns'] & string>(table: TTable, column: K) => DB[TTable]['columns'][K] | null
   // dml helpers
@@ -3368,7 +3510,7 @@ finally { reserved.release() }
    * # `rawQuery(sql)`
    * Execute a raw SQL string (single statement) with no parameters.
    */
-  rawQuery: (query: string) => Record<string, unknown>[]
+  rawQuery: <TRow extends Record<string, unknown> = Record<string, unknown>>(query: string) => TRow[]
   /** Safely wrap/validate an identifier for raw fragments. */
   id?: (name: string) => SqlFragment
   /** Safely wrap/validate multiple identifiers. */
@@ -3392,13 +3534,13 @@ finally { reserved.release() }
    */
   advisoryUnlock?: (key: number | string) => boolean
   /** Get all relationships defined for a table. */
-  getRelationships?: (table: string) => Record<string, unknown>
+  getRelationships?: <TTable extends keyof DB & string>(table: TTable) => Record<string, unknown>
   /** Check if a table has a specific relationship. */
-  hasRelationship?: (table: string, relationName: string) => boolean
+  hasRelationship?: <TTable extends keyof DB & string>(table: TTable, relationName: TableRelationName<DB, TTable>) => boolean
   /** Get the type of a relationship (hasMany, belongsTo, etc.). */
-  getRelationshipType?: (table: string, relationName: string) => string | null
+  getRelationshipType?: <TTable extends keyof DB & string>(table: TTable, relationName: TableRelationName<DB, TTable>) => string | null
   /** Get the target model/table of a relationship. */
-  getRelationshipTarget?: (table: string, relationName: string) => string | null
+  getRelationshipTarget?: <TTable extends keyof DB & string>(table: TTable, relationName: TableRelationName<DB, TTable>) => string | null
 }
 
 // Typed INSERT builder to expose a structured SQL literal in hovers
@@ -7528,7 +7670,7 @@ export function createQueryBuilder<DB extends AnyDatabaseSchema>(state?: Partial
       assertSafeColumnRef(table, 'selectFrom(table)')
       return makeSelect<TTable>(table)
     },
-    selectFromSub(sub, alias) {
+    selectFromSub(sub: { toSQL: () => string }, alias: string) {
       // Helper that produces a method which throws when called. Used
       // for the ~50 methods on the `selectFromSub` return shape that
       // would otherwise return silent no-ops. See stacksjs/stacks#1862 #11.

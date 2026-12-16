@@ -369,7 +369,9 @@ export interface ModelDefinition {
     }
     readonly authenticatable?: boolean | object
     readonly observe?: boolean | readonly string[]
-    readonly billable?: boolean
+    readonly billable?: boolean | object
+    readonly optimisticLocking?: boolean | object
+    readonly belongsToTenant?: boolean | object
     readonly likeable?: boolean | object
     readonly taggable?: boolean
     readonly categorizable?: boolean
@@ -494,7 +496,9 @@ type TraitSystemFields<TDef extends ModelDefinition> =
   (TDef['traits'] extends { useSoftDeletes: true } ? { deleted_at: string | null } : {}) &
   (TDef['traits'] extends { softDeletable: true | object } ? { deleted_at: string | null } : {}) &
   (TDef['traits'] extends { useAuth: true | object } ? { two_factor_secret: string | null; public_key: string | null } : {}) &
-  (TDef['traits'] extends { billable: true | object } ? { stripe_id: string | null } : {})
+  (TDef['traits'] extends { billable: true | object } ? { stripe_id: string | null } : {}) &
+  (TDef['traits'] extends { optimisticLocking: true | object } ? { version: number } : {}) &
+  (TDef['traits'] extends { belongsToTenant: true | object } ? { tenant_id: number | string } : {})
 
 /**
  * Every column name the model declares itself, in both the casing it was
@@ -578,6 +582,8 @@ type ColumnName<TDef extends ModelDefinition> =
   | (TDef['traits'] extends { softDeletable: true | object } ? 'deleted_at' : never)
   | (TDef['traits'] extends { useAuth: true | object } ? 'two_factor_secret' | 'public_key' : never)
   | (TDef['traits'] extends { billable: true | object } ? 'stripe_id' : never)
+  | (TDef['traits'] extends { optimisticLocking: true | object } ? 'version' : never)
+  | (TDef['traits'] extends { belongsToTenant: true | object } ? 'tenant_id' : never)
   | BelongsToKeys<TDef>
 
 // Hidden fields
@@ -2142,16 +2148,16 @@ class ModelInstance<
    *
    * @returns the freshly-fetched row, or `null` if the row no longer exists.
    */
-  fresh(): ModelInstance<TDef, TSelected> | null {
+  fresh(): ModelRecord<TDef, TSelected> | null {
     const self = this
-    return settle(function* (): Generator<unknown, ModelInstance<TDef, TSelected> | null, unknown> {
+    return settle(function* (): Generator<unknown, ModelRecord<TDef, TSelected> | null, unknown> {
       const exec = getExecutor()
       const pk = self._definition.primaryKey || 'id'
       const id = self._attributes[pk]
       if (id == null) return null
       const row = (yield* wait(exec.get(`SELECT * FROM ${quotedTable(self._definition.table)} WHERE ${pk} = ?`, [id])))
       if (!row) return null
-      return new ModelInstance(self._definition, row as Partial<ModelAttributes<TDef>>, true)
+      return new ModelInstance(self._definition, row as Partial<ModelAttributes<TDef>>, true) as unknown as ModelRecord<TDef, TSelected>
     })
   }
 
@@ -2282,14 +2288,14 @@ class ModelInstance<
    * copy.save() // inserts as a new record
    * ```
    */
-  replicate(): ModelInstance<TDef, TSelected> {
+  replicate(): ModelRecord<TDef, TSelected> {
     const pk = this._definition.primaryKey || 'id'
     const attrs = { ...this._attributes }
     delete attrs[pk]
     delete attrs.uuid
     delete attrs.created_at
     delete attrs.updated_at
-    return new ModelInstance<TDef, TSelected>(this._definition, attrs as any, false)
+    return new ModelInstance<TDef, TSelected>(this._definition, attrs as any, false) as unknown as ModelRecord<TDef, TSelected>
   }
 
   /**
@@ -2942,6 +2948,8 @@ export class BelongsToManyRelationBuilder<TRel extends ModelDefinition> {
    * downstream noticed. `orderBy` below has validated since stacksjs/stacks#1858;
    * this family was left out.
    */
+  where<K extends ColumnName<TRel>>(column: K, value: K extends keyof ModelAttributes<TRel> ? ModelAttributes<TRel>[K] : unknown): this
+  where<K extends ColumnName<TRel>>(column: K, operator: Exclude<WhereOperator, 'in' | 'not in'>, value: K extends keyof ModelAttributes<TRel> ? ModelAttributes<TRel>[K] : unknown): this
   where(column: string, opOrValue: unknown, value?: unknown): this {
     assertValidIdentifier(column, 'where(column)')
     if (value === undefined) {
@@ -2995,7 +3003,7 @@ export class BelongsToManyRelationBuilder<TRel extends ModelDefinition> {
     return this
   }
 
-  orderBy(column: string, direction: 'asc' | 'desc' = 'asc'): this {
+  orderBy(column: ColumnName<TRel> | `${string}.${string}`, direction: 'asc' | 'desc' = 'asc'): this {
     assertValidOrderByColumn(column, 'orderBy(column)')
     if (direction !== 'asc' && direction !== 'desc')
       throw new TypeError(`[bun-query-builder] orderBy(direction): expected 'asc' or 'desc', got '${direction}'`)
@@ -3061,7 +3069,7 @@ export class BelongsToManyRelationBuilder<TRel extends ModelDefinition> {
   }
 
   /** Hydrate raw rows into related ModelInstances with `.pivot` extras. */
-  private hydrateRows(rows: Record<string, unknown>[]): ModelInstance<TRel, any>[] {
+  private hydrateRows(rows: Record<string, unknown>[]): Array<ModelRecord<TRel> & { pivot: Record<string, unknown> }> {
     // Related columns are uniquely aliased (`__btm_rel__col`); everything else
     // is a pivot column (minus the two FKs). See #1036.
     const fkParent = this.fkParent
@@ -3077,13 +3085,13 @@ export class BelongsToManyRelationBuilder<TRel extends ModelDefinition> {
       }
       const inst = new ModelInstance(this._relatedDef, relatedRow as any, true)
       ;(inst as any).pivot = pivotExtras
-      return inst
+      return inst as unknown as ModelRecord<TRel> & { pivot: Record<string, unknown> }
     })
   }
 
-  get(): ModelInstance<TRel, any>[] {
+  get(): Array<ModelRecord<TRel> & { pivot: Record<string, unknown> }> {
     const self = this
-    return settle(function* (): Generator<unknown, ModelInstance<TRel, any>[], unknown> {
+    return settle(function* (): Generator<unknown, Array<ModelRecord<TRel> & { pivot: Record<string, unknown> }>, unknown> {
       const exec = getExecutor()
       const { sql, params } = self.buildSelect()
       const rows = (yield* wait(exec.all(sql, params)))
@@ -3091,9 +3099,9 @@ export class BelongsToManyRelationBuilder<TRel extends ModelDefinition> {
     })
   }
 
-  first(): ModelInstance<TRel, any> | undefined {
+  first(): (ModelRecord<TRel> & { pivot: Record<string, unknown> }) | undefined {
     const self = this
-    return settle(function* (): Generator<unknown, ModelInstance<TRel, any> | undefined, unknown> {
+    return settle(function* (): Generator<unknown, (ModelRecord<TRel> & { pivot: Record<string, unknown> }) | undefined, unknown> {
       self._limit = 1
       return ((yield* wait(self.get())))[0]
     })
@@ -3409,7 +3417,7 @@ class ModelQueryBuilder<
   // Three-arg form: .where('column', operator, value)
   where<K extends ColumnName<TDef>>(
     column: K,
-    operator: WhereOperator,
+    operator: Exclude<WhereOperator, 'in' | 'not in'>,
     value: K extends keyof ModelAttributes<TDef> ? ModelAttributes<TDef>[K] : unknown
   ): ModelQueryBuilder<TDef, TSelected>
 
@@ -3444,7 +3452,7 @@ class ModelQueryBuilder<
 
   orWhere<K extends ColumnName<TDef>>(
     column: K,
-    operator: WhereOperator,
+    operator: Exclude<WhereOperator, 'in' | 'not in'>,
     value: K extends keyof ModelAttributes<TDef> ? ModelAttributes<TDef>[K] : unknown
   ): ModelQueryBuilder<TDef, TSelected>
 
@@ -4505,7 +4513,7 @@ class ModelQueryBuilder<
   cursorPaginate(
     perPage: number = 15,
     cursor?: unknown,
-    column: string | string[] = this._definition.primaryKey || 'id',
+    column: ColumnName<TDef> | readonly ColumnName<TDef>[] = (this._definition.primaryKey || 'id') as ColumnName<TDef>,
     direction: 'asc' | 'desc' = 'asc',
   ): {
     data: ModelRecord<TDef, TSelected>[]
@@ -4801,7 +4809,7 @@ class ModelQueryBuilder<
     })
   }
 
-  update(data: Partial<Pick<InferModelAttributes<TDef>, FillableKeys<TDef>>>): number {
+  update(data: FillableAttributes<TDef>): number {
     const self = this
     return settle(function* (): Generator<unknown, number, unknown> {
       self.assertNoUnappliedClauses('update')
@@ -4846,7 +4854,7 @@ interface StaticWhereOverloads<TDef extends ModelDefinition> {
   ): ModelQueryBuilder<TDef>
   where<K extends ColumnName<TDef>>(
     column: K,
-    operator: WhereOperator,
+    operator: Exclude<WhereOperator, 'in' | 'not in'>,
     value: K extends keyof ModelAttributes<TDef> ? ModelAttributes<TDef>[K] : unknown
   ): ModelQueryBuilder<TDef>
 
@@ -4856,7 +4864,12 @@ interface StaticWhereOverloads<TDef extends ModelDefinition> {
   ): ModelQueryBuilder<TDef>
   orWhere<K extends ColumnName<TDef>>(
     column: K,
-    operator: WhereOperator,
+    operator: 'in' | 'not in',
+    value: ReadonlyArray<K extends keyof ModelAttributes<TDef> ? ModelAttributes<TDef>[K] : unknown>
+  ): ModelQueryBuilder<TDef>
+  orWhere<K extends ColumnName<TDef>>(
+    column: K,
+    operator: Exclude<WhereOperator, 'in' | 'not in'>,
     value: K extends keyof ModelAttributes<TDef> ? ModelAttributes<TDef>[K] : unknown
   ): ModelQueryBuilder<TDef>
 }
@@ -4909,7 +4922,7 @@ export type ModelStatic<TDef extends ModelDefinition> = StaticWhereOverloads<TDe
     to: number | null
     meta: { perPage: number, page: number, hasMore: boolean }
   }
-  cursorPaginate: (perPage?: number, cursor?: unknown, column?: string | string[], direction?: 'asc' | 'desc') => {
+  cursorPaginate: (perPage?: number, cursor?: unknown, column?: ColumnName<TDef> | readonly ColumnName<TDef>[], direction?: 'asc' | 'desc') => {
     data: ModelRecord<TDef>[]
     perPage: number
     hasMorePages: boolean
@@ -4930,7 +4943,7 @@ export type ModelStatic<TDef extends ModelDefinition> = StaticWhereOverloads<TDe
   truncate: () => void
   getDefinition: () => TDef
   getTable: () => string
-  make: (data?: Partial<ModelAttributes<TDef>>) => ModelInstance<TDef>
+  make: (data?: Partial<ModelAttributes<TDef>>) => ModelRecord<TDef>
   latest: (column?: ColumnName<TDef>) => ModelQueryBuilder<TDef>
   oldest: (column?: ColumnName<TDef>) => ModelQueryBuilder<TDef>
   max: <K extends ColumnName<TDef>>(column: K) => (K extends keyof ModelAttributes<TDef> ? ModelAttributes<TDef>[K] : unknown) | null

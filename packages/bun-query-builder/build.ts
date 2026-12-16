@@ -48,7 +48,7 @@ if (!result.success) {
 // for a project that writes `import 'bun-query-builder/bun-sync'` instead of a
 // reference: that line must not fail when the program runs.
 // eslint-disable-next-line ts/no-top-level-await -- build script, not shipped
-await Bun.write('./dist/bun-sync.d.ts', Bun.file('./src/bun-sync.d.ts'))
+await writeFile('./dist/bun-sync.d.ts', await Bun.file('./src/bun-sync.d.ts').text())
 // eslint-disable-next-line ts/no-top-level-await -- build script, not shipped
 await Bun.write('./dist/src/bun-sync.js', 'export {}\n')
 

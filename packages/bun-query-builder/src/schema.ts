@@ -303,18 +303,79 @@ export function defineModels<const T extends ModelRecord>(models: T): T {
  * Given a `ModelDefinition`, produces a record of attribute names to their
  * inferred input type based on the validator rule shape.
  */
-type ExtractRuleInput<R> = R extends { validate: (value: infer T) => any }
-  ? T
-  : R extends { test: (value: infer T) => any }
+type SchemaPrimitiveTypeMap = {
+  string: string
+  number: number
+  boolean: boolean
+  date: Date
+  json: Record<string, unknown>
+}
+
+type ExtractRuleInput<R> = R extends { getShape: () => infer TShape extends Readonly<Record<string, unknown>> }
+  ? { -readonly [K in keyof TShape]: ExtractRuleInput<TShape[K]> }
+  : R extends { validate: (value: infer T) => any }
     ? T
-    : R extends { getRules: () => Array<{ test: (value: infer T) => any }> }
+    : R extends { test: (value: infer T) => any }
       ? T
-      : unknown
+      : R extends { getRules: () => Array<{ test: (value: infer T) => any }> }
+        ? T
+        : unknown
+
+type ExtractAttrType<A> =
+  A extends { type: infer T }
+    ? T extends keyof SchemaPrimitiveTypeMap ? SchemaPrimitiveTypeMap[T]
+      : T extends readonly (infer U)[] ? U
+        : T extends (infer U)[] ? U
+          : ExtractRuleInput<T>
+    : A extends { validation: { rule: infer R } }
+      ? ExtractRuleInput<R>
+      : A extends { factory: (faker: any) => infer F }
+        ? F
+        : A extends { default: infer D }
+          ? D
+          : unknown
+
+type SchemaSnakeCase<S extends string> = S extends `${infer C}${infer Rest}`
+  ? C extends Lowercase<C>
+    ? `${C}${SchemaSnakeCase<Rest>}`
+    : `_${Lowercase<C>}${SchemaSnakeCase<Rest>}`
+  : S
+
+type SchemaBelongsToFkOf<E> =
+  E extends string ? `${SchemaSnakeCase<Uncapitalize<E>>}_id`
+    : E extends { foreignKey: infer F extends string } ? F
+      : E extends { model: infer M extends string } ? `${SchemaSnakeCase<Uncapitalize<M>>}_id`
+        : never
+
+type SchemaBelongsToKeys<M> =
+  M extends { belongsTo: infer R }
+    ? R extends readonly (infer E)[] ? SchemaBelongsToFkOf<E>
+      : R extends Readonly<Record<string, infer W>> ? SchemaBelongsToFkOf<W>
+        : never
+    : never
 
 export type InferAttributes<M extends ModelDefinition> = M extends {
-  attributes: infer A extends Record<string, { validation: { rule: any } }>
+  attributes: infer A extends Readonly<Record<string, unknown>>
 }
-  ? { [K in keyof A & string]: ExtractRuleInput<A[K]['validation']['rule']> }
+  ? {
+      [K in keyof A & string]: A[K] extends { nullable: true }
+        ? ExtractAttrType<A[K]> | null
+        : ExtractAttrType<A[K]>
+    }
+    & Omit<
+      { [K in InferPrimaryKey<M>]: number }
+      & (M extends { traits: { useUuid: true } } ? { uuid: string } : {})
+      & (M extends { traits: { useTimestamps: true | object } } ? { created_at: string, updated_at: string | null } : {})
+      & (M extends { traits: { timestampable: true | object } } ? { created_at: string, updated_at: string | null } : {})
+      & (M extends { traits: { useSoftDeletes: true | object } } ? { deleted_at: string | null } : {})
+      & (M extends { traits: { softDeletable: true | object } } ? { deleted_at: string | null } : {})
+      & (M extends { traits: { useAuth: true | object } } ? { two_factor_secret: string | null, public_key: string | null } : {})
+      & (M extends { traits: { billable: true | object } } ? { stripe_id: string | null } : {})
+      & (M extends { traits: { optimisticLocking: true | object } } ? { version: number } : {})
+      & (M extends { traits: { belongsToTenant: true | object } } ? { tenant_id: number | string } : {})
+      & { [K in SchemaBelongsToKeys<M>]: number },
+      keyof A & string
+    >
   : Record<string, unknown>
 
 /**
