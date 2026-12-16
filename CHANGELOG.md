@@ -1,3 +1,18 @@
+[Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.12...v0.6.13)
+
+## 🐛 Bug Fixes
+
+- **types**: narrow query-builder, schema, and ORM static inference ([df31dc6](https://github.com/stacksjs/bun-query-builder/commit/df31dc6)) _(by Chris Breuer <chris@stacksjs.com>)_
+
+## 🔧 Chores
+
+- release v0.6.13 ([67a257b](https://github.com/stacksjs/bun-query-builder/commit/67a257b)) _(by Chris <chris@stacksjs.com>)_
+
+## Contributors
+
+- _Chris <chris@stacksjs.com>_
+- _Chris Breuer <chris@stacksjs.com>_
+
 [Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.11...v0.6.12)
 
 ## 🐛 Bug Fixes
