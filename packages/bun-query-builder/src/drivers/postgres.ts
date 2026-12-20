@@ -18,6 +18,12 @@ export interface DialectDriver {
    */
   createIndex: (tableName: string, index: IndexPlan, columns?: readonly ColumnPlan[]) => string
   addForeignKey: (tableName: string, columnName: string, refTable: string, refColumn: string, onDelete?: string, onUpdate?: string, existingConstraintNames?: string[]) => string
+  /**
+   * Every name a foreign key on this column can carry in a database built
+   * from models, for replacing one when live introspection has not said which
+   * it is. Drivers that leave this out name it `<table>_<column>_fk` alone.
+   */
+  foreignKeyConstraintNames?: (tableName: string, columnName: string) => string[]
   addColumn: (tableName: string, column: ColumnPlan) => string
   modifyColumn: (tableName: string, column: ColumnPlan, previous?: ColumnPlan) => string
   /** Rename a column in place (SQLite 3.25+, MySQL 8.0+, Postgres). */
@@ -226,10 +232,21 @@ export class PostgresDriver implements DialectDriver {
     if (onUpdate)
       sql += ` ON UPDATE ${onUpdate.toUpperCase()}`
 
+    // IF EXISTS: a column's key can carry either name foreignKeyConstraintNames
+    // gives, and only one of them is there to drop.
     const drops = [...new Set(existingConstraintNames)]
-      .map(name => `ALTER TABLE ${this.quoteIdentifier(tableName)} DROP CONSTRAINT ${this.quoteIdentifier(name)};`)
+      .map(name => `ALTER TABLE ${this.quoteIdentifier(tableName)} DROP CONSTRAINT IF EXISTS ${this.quoteIdentifier(name)};`)
       .join('\n')
     return drops ? `${drops}\n${sql};` : `${sql};`
+  }
+
+  /**
+   * A key added on its own is named `<table>_<column>_fk` (addForeignKey). One
+   * declared in CREATE TABLE is an inline REFERENCES, which Postgres names
+   * itself: `<table>_<column>_fkey`, shortened to fit an identifier.
+   */
+  foreignKeyConstraintNames(tableName: string, columnName: string): string[] {
+    return [`${tableName}_${columnName}_fk`, postgresObjectName(tableName, columnName, 'fkey')]
   }
 
   addColumn(tableName: string, column: ColumnPlan): string {
@@ -500,6 +517,42 @@ export class PostgresDriver implements DialectDriver {
 }
 
 /** Whether an enum column's allowed values differ, which its type string alone does not show. */
+/** The longest identifier Postgres keeps, in bytes (NAMEDATALEN - 1). */
+const POSTGRES_IDENTIFIER_BYTES = 63
+
+/** The first `bytes` bytes of `text`, cut back to a whole character. */
+function clipBytes(text: string, bytes: number): string {
+  const encoded = new TextEncoder().encode(text)
+  if (encoded.length <= bytes)
+    return text
+  let end = bytes
+  // A UTF-8 continuation byte is 10xxxxxx: step back to the start of its character.
+  while (end > 0 && (encoded[end]! & 0xC0) === 0x80)
+    end--
+  return new TextDecoder().decode(encoded.subarray(0, end))
+}
+
+/**
+ * The name Postgres gives an object it names itself, as `makeObjectName` in
+ * src/backend/commands/indexcmds.c builds it: `<name1>_<name2>_<label>`, with
+ * the longer of the two names shortened a byte at a time until it fits.
+ * Postgres adds a number to the label when that name is taken, which only
+ * happens when a column has two such keys.
+ */
+export function postgresObjectName(name1: string, name2: string, label: string): string {
+  const encoder = new TextEncoder()
+  const available = POSTGRES_IDENTIFIER_BYTES - (1 + encoder.encode(label).length + 1)
+  let name1Bytes = encoder.encode(name1).length
+  let name2Bytes = encoder.encode(name2).length
+  while (name1Bytes + name2Bytes > available) {
+    if (name1Bytes > name2Bytes)
+      name1Bytes--
+    else
+      name2Bytes--
+  }
+  return `${clipBytes(name1, name1Bytes)}_${clipBytes(name2, name2Bytes)}_${label}`
+}
+
 function enumChanged(a: ColumnPlan, b: ColumnPlan): boolean {
   return JSON.stringify(a.enumValues ?? []) !== JSON.stringify(b.enumValues ?? [])
 }

@@ -2694,12 +2694,14 @@ export function generateDiffOperations(previous: MigrationPlan | undefined, next
         currCol.references.onDelete,
         currCol.references.onUpdate,
         // Model snapshots know the generated relationship but do not carry
-        // live introspection's constraintNames. Replace its deterministic name
-        // too, or an onDelete change only re-adds the existing constraint and
-        // leaves its old behavior in place.
+        // live introspection's constraintNames. Replace every name the driver
+        // can have given it too, or an onDelete change only re-adds the
+        // existing constraint and leaves its old behavior in place.
         prevCols[colName].references?.constraintNames?.length
           ? prevCols[colName].references!.constraintNames
-          : prevCols[colName].references ? [`${curr.table}_${currCol.name}_fk`] : [],
+          : prevCols[colName].references
+            ? driver.foreignKeyConstraintNames?.(curr.table, currCol.name) ?? [`${curr.table}_${currCol.name}_fk`]
+            : [],
       )
       if (!addFkStatement)
         continue
