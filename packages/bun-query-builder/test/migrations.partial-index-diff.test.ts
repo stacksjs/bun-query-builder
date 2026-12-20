@@ -108,6 +108,7 @@ describe('reading a partial index back out of SQLite', () => {
     const db = new Database(file)
     db.run('CREATE TABLE memberships (id INTEGER PRIMARY KEY, athlete_id INTEGER NOT NULL, status TEXT NOT NULL)')
     db.run('CREATE UNIQUE INDEX "memberships_active_athlete_unique" ON "memberships" ("athlete_id") WHERE status = \'active\'')
+    db.run('CREATE TABLE passes (id INTEGER PRIMARY KEY, uuid TEXT NOT NULL UNIQUE, email TEXT COLLATE NOCASE UNIQUE, owner INTEGER, code TEXT, UNIQUE(owner, code))')
     db.close()
     prevDatabase = config.database
     prevDialect = config.dialect
@@ -119,6 +120,22 @@ describe('reading a partial index back out of SQLite', () => {
     setConfig({ dialect: prevDialect, database: prevDatabase })
     resetConnection()
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('reuses inline SQLite uniqueness only for the matching automatic index', async () => {
+    const live = await buildPlanFromDatabase('sqlite', { tables: ['passes'] })
+    const next = structuredClone(live)
+    const table = next.tables[0]!
+    for (const column of ['uuid', 'owner', 'email']) {
+      table.columns.find(c => c.name === column)!.isUnique = true
+      table.indexes.push({ name: `passes_${column}_unique`, type: 'unique', columns: [column] })
+    }
+    table.indexes.push({ name: 'passes_named_uuid', type: 'unique', columns: ['uuid'] })
+    const { operations } = generateDiffOperations(live, next, { preserveUnknownColumns: true })
+    expect(operations.map(op => op.column).sort()).toEqual(['passes_email_unique', 'passes_named_uuid', 'passes_owner_unique'])
+    expect(live.tables[0]!.indexes).toEqual([])
+    expect(live.tables[0]!.columns.find(c => c.name === 'uuid')!.isUnique).toBe(true)
+    expect(live.tables[0]!.columns.find(c => c.name === 'owner')!.isUnique).toBe(false)
   })
 
   it('parses the predicate from index DDL', () => {

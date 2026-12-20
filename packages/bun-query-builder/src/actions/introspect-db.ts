@@ -295,9 +295,22 @@ async function buildSqliteTable(qb: any, table: string): Promise<TablePlan> {
   // Unique single-column indexes -> column.isUnique; collect index plans.
   const indexes: IndexPlan[] = []
   const uniqueColumns = new Set<string>()
+  const inlineUnique = new Set<string>()
   for (const idx of idxList) {
     const origin = String(idx.origin ?? '') // 'c' created, 'u' unique constraint, 'pk'
     const physName = String(idx.name ?? '')
+    if (origin === 'u') {
+      // Inline constraints own their autoindexes. Never include those names
+      // in the list of standalone indexes a migration may drop or recreate.
+      const parts = await qb.unsafe(`PRAGMA index_xinfo(${JSON.stringify(physName)})`)
+      const keys = parts.filter((part: any) => Number(part.key) === 1)
+      if (keys.length === 1 && typeof keys[0].name === 'string') {
+        uniqueColumns.add(keys[0].name)
+        if (keys[0].coll === 'BINARY')
+          inlineUnique.add(keys[0].name)
+      }
+      continue
+    }
     if (origin === 'pk' || physName.startsWith('sqlite_autoindex_'))
       continue
     const info = await qb.unsafe(`PRAGMA index_info(${JSON.stringify(physName)})`)
@@ -330,6 +343,7 @@ async function buildSqliteTable(qb: any, table: string): Promise<TablePlan> {
       type: sqlTypeToNormalized(String(r.type ?? ''), 'sqlite', { enumValues }),
       isPrimaryKey,
       isUnique: uniqueColumns.has(name),
+      ...(inlineUnique.has(name) ? { sqliteInlineUnique: true } : {}),
       isNullable: isPrimaryKey ? false : Number(r.notnull) === 0,
       hasDefault,
       defaultValue: hasDefault ? (normalizeRawDefault(dflt) as PrimitiveDefault) : undefined,

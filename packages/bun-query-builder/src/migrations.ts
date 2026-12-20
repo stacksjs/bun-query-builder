@@ -278,6 +278,8 @@ export interface ColumnPlan {
   name: string
   type: NormalizedColumnType
   isPrimaryKey: boolean
+  /** Live SQLite column with a single-column BINARY UNIQUE constraint. */
+  sqliteInlineUnique?: boolean
   isUnique: boolean
   isNullable: boolean
   hasDefault: boolean
@@ -2735,6 +2737,13 @@ export function generateDiffOperations(previous: MigrationPlan | undefined, next
     for (const key of Object.keys(currIdx)) {
       if (!prevIdx[key]) {
         const idx = currIdx[key]
+        // A rebuild above recreates declared indexes. On an existing table,
+        // SQLite already enforces this attribute via its inline constraint.
+        const column = idx.columns[0]
+        if (dialect === 'sqlite' && idx.type === 'unique' && idx.columns.length === 1
+          && column && prevCols[column]?.sqliteInlineUnique && currCols[column]?.isUnique
+          && !idx.where && !idx.expressions && idx.name === `${curr.table}_${column}_unique`)
+          continue
         const createIndexStatement = driver.createIndex(curr.table, idx, curr.columns)
         tableChanges.push(createIndexStatement)
         chunks.push(createIndexStatement)
