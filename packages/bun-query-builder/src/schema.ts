@@ -108,6 +108,8 @@ export interface AttributesElements {
 export interface CompositeIndex {
   name: string
   columns: string[]
+  /** SQLite only. Transform named index columns, e.g. expressions: { createdAt: 'julianday' }. */
+  expressions?: Record<string, 'julianday'>
   /** Emit as `CREATE UNIQUE INDEX` when true. */
   unique?: boolean
   /**

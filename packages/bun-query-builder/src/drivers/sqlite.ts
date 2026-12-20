@@ -130,7 +130,10 @@ export class SQLiteDriver implements DialectDriver {
   createIndex(tableName: string, index: IndexPlan): string {
     const kind = index.type === 'unique' ? 'UNIQUE ' : ''
     const idxName = qualifiedIndexName(tableName, index.name)
-    const columns = index.columns.map(c => this.quoteIdentifier(c)).join(', ')
+    const columns = index.columns.map((column) => {
+      const quoted = this.quoteIdentifier(column)
+      return index.expressions?.[column] === 'julianday' ? `julianday(${quoted})` : quoted
+    }).join(', ')
     const where = index.where ? ` WHERE ${index.where}` : ''
     return `CREATE ${kind}INDEX IF NOT EXISTS ${this.quoteIdentifier(idxName)} ON ${this.quoteIdentifier(tableName)} (${columns})${where};`
   }

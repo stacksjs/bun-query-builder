@@ -301,7 +301,11 @@ async function buildSqliteTable(qb: any, table: string): Promise<TablePlan> {
     if (origin === 'pk' || physName.startsWith('sqlite_autoindex_'))
       continue
     const info = await qb.unsafe(`PRAGMA index_info(${JSON.stringify(physName)})`)
-    const columns = info.map((r: any) => String(r.name)).filter(Boolean)
+    const partial = Number(idx.partial) === 1
+    const computed = info.some((r: any) => Number(r.cid) === -2)
+    const ddl = partial || computed ? await sqliteIndexDefinition(qb, physName) : ''
+    const terms = computed ? sqliteDateTerms(ddl, info) : undefined
+    const columns = terms?.columns ?? info.map((r: any) => String(r.name)).filter(Boolean)
     if (columns.length === 0)
       continue
     const isUnique = Number(idx.unique) === 1
@@ -309,10 +313,10 @@ async function buildSqliteTable(qb: any, table: string): Promise<TablePlan> {
     // `where` and the live index would diff as different indexes on every
     // reconcile, and a unique partial index would read as a plain unique
     // column.
-    const where = Number(idx.partial) === 1 ? await sqliteIndexPredicate(qb, physName) : undefined
-    if (isUnique && columns.length === 1 && !where)
+    const where = partial ? parseIndexPredicate(ddl) : undefined
+    if (isUnique && columns.length === 1 && !where && !computed)
       uniqueColumns.add(columns[0])
-    indexes.push({ name: physName, columns, type: isUnique ? 'unique' : 'index', ...(where ? { where } : {}) })
+    indexes.push({ name: physName, columns, ...(terms ? { expressions: terms.expressions } : {}), type: isUnique ? 'unique' : 'index', ...(where ? { where } : {}) })
   }
 
   const columns: ColumnPlan[] = colRows.map((r: any) => {
@@ -337,10 +341,33 @@ async function buildSqliteTable(qb: any, table: string): Promise<TablePlan> {
   return { table, columns, indexes }
 }
 
-/** The `WHERE` predicate of a SQLite partial index, read from its DDL. */
-async function sqliteIndexPredicate(qb: any, indexName: string): Promise<string | undefined> {
+async function sqliteIndexDefinition(qb: any, indexName: string): Promise<string> {
   const rows = await qb.unsafe(`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?`, [indexName])
-  return parseIndexPredicate(String(rows?.[0]?.sql ?? ''))
+  return String(rows?.[0]?.sql ?? '')
+}
+
+// PRAGMA index_info reports cid=-2 and a null name for expressions. Recognize
+// only the single-identifier calls we emit, never replay arbitrary DDL as SQL.
+function sqliteDateTerms(ddl: string, info: { cid: number, name: string | null }[]) {
+  const list = ddl.match(/\bON\s+(?:"(?:[^"]|"")*"|\w+)\s*\((.*?)\)\s*(?:WHERE\s|;?$)/is)?.[1]
+  const parts = list?.split(',')
+  if (!parts || parts.length !== info.length)
+    return
+  const expressions: Record<string, 'julianday'> = Object.create(null)
+  const columns: string[] = []
+  for (const [i, row] of info.entries()) {
+    if (row.name !== null) {
+      columns.push(row.name)
+      continue
+    }
+    const call = parts[i]?.trim().match(/^julianday\s*\(\s*(?:"((?:[^"]|"")+)"|(\w+))\s*\)$/i)
+    const column = call?.[1]?.replaceAll('""', '"') ?? call?.[2]
+    if (!column || Number(row.cid) !== -2)
+      return
+    expressions[column] = 'julianday'
+    columns.push(column)
+  }
+  return { columns, expressions }
 }
 
 /** The text after the top-level `WHERE` of a `CREATE INDEX` statement, if any. */

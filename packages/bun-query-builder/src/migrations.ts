@@ -326,6 +326,8 @@ export interface ColumnPlan {
 export interface IndexPlan {
   name: string
   columns: string[]
+  /** SQLite only. Transform named index columns, e.g. expressions: { createdAt: 'julianday' }. */
+  expressions?: Record<string, 'julianday'>
   type: 'index' | 'unique'
   /**
    * Partial-index predicate (`CREATE [UNIQUE] INDEX ... WHERE <expr>`).
@@ -1091,9 +1093,20 @@ export function buildMigrationPlan(models: ModelRecord, options: InferenceOption
     // Composite indexes from model definition — honor the optional `unique`
     // and `where` (partial index) flags from the schema-level CompositeIndex.
     for (const idx of (model.indexes ?? [])) {
+      const indexColumns = idx.columns.map((c: string) => snakeCase(c))
+      const expressions: Record<string, 'julianday'> = Object.create(null)
+      for (const [key, fn] of Object.entries(idx.expressions ?? {})) {
+        const column = snakeCase(key)
+        if (options.dialect !== 'sqlite' || fn !== 'julianday')
+          throw new Error(`Index ${idx.name} only supports the SQLite julianday expression`)
+        if (!indexColumns.includes(column) || !columns.some(c => c.name === column))
+          throw new Error(`Unknown column ${key} in index ${idx.name}`)
+        expressions[column] = fn
+      }
       indexes.push({
         name: idx.name,
-        columns: idx.columns.map((c: string) => snakeCase(c)),
+        columns: indexColumns,
+        ...(Object.keys(expressions).length ? { expressions } : {}),
         type: idx.unique ? 'unique' : 'index',
         where: idx.where,
       })
@@ -2163,7 +2176,8 @@ function referencesAreDifferent(r1?: ColumnPlan['references'], r2?: ColumnPlan['
  * it maps both spellings onto one, so it cannot say which the model wrote.
  */
 function indexKey(index: IndexPlan, table: string): string {
-  return `${index.type}:${qualifiedIndexName(table, index.name)}:${index.columns.join(',')}:${normalizeIndexPredicate(index.where)}`
+  const terms = index.columns.map(column => [column, index.expressions?.[column] ?? null])
+  return `${index.type}:${qualifiedIndexName(table, index.name)}:${JSON.stringify(terms)}:${normalizeIndexPredicate(index.where)}`
 }
 
 /**

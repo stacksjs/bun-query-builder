@@ -216,6 +216,26 @@ const models = defineModels({
 })
 ```
 
+### SQLite date indexes
+
+When timestamps use a mix of SQLite and ISO formats, order by
+`julianday(created_at)` to compare instants. Declare the matching index on
+the model so SQLite can use it for queries that filter by status and order
+by that expression.
+
+```ts
+indexes: [
+  {
+    name: 'orders_status_created_instant',
+    columns: ['status', 'createdAt'],
+    expressions: { createdAt: 'julianday' },
+  },
+]
+```
+
+The keys name columns in this index. The generator accepts only
+`julianday` on SQLite and normalizes the column names to snake case.
+
 ## Error Handling
 
 ### Migration Failures
