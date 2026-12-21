@@ -1,3 +1,23 @@
+[Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.13...v0.6.14)
+
+## ✨ Features
+
+- **migrations**: model SQLite Julian day indexes and reconcile them from live schemas ([310546b](https://github.com/stacksjs/bun-query-builder/commit/310546b)) _(by Chris Breuer <chris@stacksjs.com>)_ ([#1222](https://github.com/stacksjs/bun-query-builder/issues/1222))
+
+## 🐛 Bug Fixes
+
+- **postgres**: drop the name Postgres gave an inline foreign key when replacing it ([5f448d9](https://github.com/stacksjs/bun-query-builder/commit/5f448d9)) _(by Chris <chris@stacksjs.com>)_
+- **sqlite**: recognize inline unique constraints during model reconciliation ([e79a801](https://github.com/stacksjs/bun-query-builder/commit/e79a801)) _(by Chris Breuer <chris@stacksjs.com>)_ ([#368](https://github.com/stacksjs/bun-query-builder/issues/368))
+
+## 🔧 Chores
+
+- release v0.6.14 ([75fcdd2](https://github.com/stacksjs/bun-query-builder/commit/75fcdd2)) _(by Chris <chris@stacksjs.com>)_
+
+## Contributors
+
+- _Chris <chris@stacksjs.com>_
+- _Chris Breuer <chris@stacksjs.com>_
+
 [Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.12...v0.6.13)
 
 ## 🐛 Bug Fixes
