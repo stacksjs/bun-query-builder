@@ -44,7 +44,8 @@
  */
 
 import type { SQL } from 'bun'
-import { asEmbeddedValue, bindNumberedPlaceholders, splitSqlStatements } from './db'
+import { asEmbeddedValue, bindNumberedPlaceholders } from './db'
+import { splitSqlStatements } from './sql-statements'
 
 /** A Hrana value, as it appears on the wire. */
 export type HranaValue =

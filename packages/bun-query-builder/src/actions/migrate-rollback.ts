@@ -3,75 +3,8 @@ import { join } from 'node:path'
 import type { SupportedDialect } from '../types'
 import { config, getPlaceholder, isMysqlLike } from '../config'
 import { createQueryBuilder } from '../index'
+import { splitSqlStatements } from '../sql-statements'
 import { getSqlDirectory } from '@/workspace'
-
-/**
- * Split a SQL script into individual statements.
- *
- * Quoting is tracked for all three quote characters, and comments are removed
- * as they are scanned rather than by dropping whole lines up front. The line
- * filter missed a comment that trailed a statement — `ALTER TABLE …; -- note`
- * left `-- note` behind as its own "statement", which the rollback then
- * reported as un-reversible DDL — and only single quotes were tracked, so a
- * `;` inside a double-quoted identifier or a backtick-quoted MySQL default
- * split one statement into two broken halves.
- */
-export function splitSqlStatements(sql: string): string[] {
-  const out: string[] = []
-  let buf = ''
-  /** The quote character we are inside of, or null. */
-  let quote: string | null = null
-
-  for (let i = 0; i < sql.length; i++) {
-    const ch = sql[i]
-
-    if (quote) {
-      buf += ch
-      if (ch === quote) {
-        // `''` / `""` / ``` `` ``` is an escaped quote, not the end of one.
-        if (sql[i + 1] === quote) {
-          buf += sql[i + 1]
-          i++
-        }
-        else {
-          quote = null
-        }
-      }
-      continue
-    }
-
-    if (ch === '\'' || ch === '"' || ch === '`') {
-      quote = ch
-      buf += ch
-      continue
-    }
-
-    // `-- …` to end of line, and `/* … */`, wherever they start.
-    if (ch === '-' && sql[i + 1] === '-') {
-      const newline = sql.indexOf('\n', i)
-      i = newline === -1 ? sql.length : newline
-      continue
-    }
-    if (ch === '/' && sql[i + 1] === '*') {
-      const close = sql.indexOf('*/', i + 2)
-      i = close === -1 ? sql.length : close + 1
-      continue
-    }
-
-    if (ch === ';') {
-      if (buf.trim())
-        out.push(buf.trim())
-      buf = ''
-      continue
-    }
-
-    buf += ch
-  }
-
-  if (buf.trim())
-    out.push(buf.trim())
-  return out
-}
 
 /**
  * Derive reverse ("down") DDL from a forward migration's SQL, so a rollback can
@@ -84,7 +17,7 @@ export function deriveDownStatements(forwardSql: string, dialect: SupportedDiale
   const q = (id: string): string => isMysqlLike(dialect) ? `\`${id}\`` : `"${id}"`
   const down: string[] = []
   const skipped: string[] = []
-  for (const stmt of splitSqlStatements(forwardSql)) {
+  for (const stmt of splitSqlStatements(forwardSql, { comments: 'none' })) {
     let m: RegExpExecArray | null
     // eslint-disable-next-line no-cond-assign
     if ((m = /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`']?(\w+)["`']?/i.exec(stmt))) {

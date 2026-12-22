@@ -4,6 +4,7 @@ import type { DeferredInsert } from './sqlite-deferred-inserts'
 import { SQL } from 'bun'
 import { serializeBindings, withDateBindings } from './bindings'
 import { settle, wait } from './settle'
+import { splitSqlStatements } from './sql-statements'
 import { closeSyncDriver } from './sync-transport'
 
 /**
@@ -376,129 +377,6 @@ function createRawMarker(value: string): { __raw: true, value: string, toString:
 }
 
 /**
- * Split SQL content into individual statements, properly handling:
- * - Semicolons inside string literals (single and double quotes)
- * - SQL comments (-- single line and block comments)
- * - Empty statements
- */
-/**
- * Strip leading `-- line` and `/* block *\/` comments from a statement
- * segment, returning the SQL that follows (or '' if the segment is only
- * comments). Used so a real statement preceded by doc comments — common in
- * hand-written migrations — is NOT mistaken for a comment-only segment and
- * silently discarded. Inline/trailing comments within the SQL are left
- * untouched; only the leading run is removed.
- */
-function stripLeadingComments(segment: string): string {
-  let s = segment.trimStart()
-  for (;;) {
-    if (s.startsWith('--')) {
-      const nl = s.indexOf('\n')
-      s = nl === -1 ? '' : s.slice(nl + 1).trimStart()
-    }
-    else if (s.startsWith('/*')) {
-      const end = s.indexOf('*/')
-      s = end === -1 ? '' : s.slice(end + 2).trimStart()
-    }
-    else {
-      return s
-    }
-  }
-}
-
-export function splitSqlStatements(sql: string): string[] {
-  const statements: string[] = []
-  let current = ''
-  let inSingleQuote = false
-  let inDoubleQuote = false
-  let inLineComment = false
-  let inBlockComment = false
-
-  for (let i = 0; i < sql.length; i++) {
-    const char = sql[i]
-    const nextChar = sql[i + 1]
-
-    // Handle line comment start
-    if (!inSingleQuote && !inDoubleQuote && !inBlockComment && char === '-' && nextChar === '-') {
-      inLineComment = true
-      current += char
-      continue
-    }
-
-    // Handle line comment end
-    if (inLineComment && (char === '\n' || char === '\r')) {
-      inLineComment = false
-      current += char
-      continue
-    }
-
-    // Handle block comment start
-    if (!inSingleQuote && !inDoubleQuote && !inLineComment && char === '/' && nextChar === '*') {
-      inBlockComment = true
-      current += char
-      continue
-    }
-
-    // Handle block comment end
-    if (inBlockComment && char === '*' && nextChar === '/') {
-      inBlockComment = false
-      current += char + nextChar
-      i++ // skip next char
-      continue
-    }
-
-    // Skip if inside comment
-    if (inLineComment || inBlockComment) {
-      current += char
-      continue
-    }
-
-    // Handle single quotes (respecting escape sequences)
-    if (char === '\'' && !inDoubleQuote) {
-      // Check for escaped quote ('')
-      if (inSingleQuote && nextChar === '\'') {
-        current += char + nextChar
-        i++ // skip next char
-        continue
-      }
-      inSingleQuote = !inSingleQuote
-      current += char
-      continue
-    }
-
-    // Handle double quotes
-    if (char === '"' && !inSingleQuote) {
-      inDoubleQuote = !inDoubleQuote
-      current += char
-      continue
-    }
-
-    // Handle statement separator
-    if (char === ';' && !inSingleQuote && !inDoubleQuote) {
-      // Strip leading comments before deciding: a segment that is comments
-      // FOLLOWED by real SQL (e.g. a documented CREATE TABLE) must be kept,
-      // not dropped as if it were comment-only.
-      const sql = stripLeadingComments(current.trim())
-      if (sql) {
-        statements.push(sql)
-      }
-      current = ''
-      continue
-    }
-
-    current += char
-  }
-
-  // Handle last statement without trailing semicolon
-  const tail = stripLeadingComments(current.trim())
-  if (tail) {
-    statements.push(tail)
-  }
-
-  return statements
-}
-
-/**
  * SQL-compatible wrapper that provides tagged template literal support
  * and returns Promise-based query objects for SQLite.
  *
@@ -815,7 +693,7 @@ function sqliteFileFromUrl(url: string): string {
  * Creates a database connection string based on the configured dialect and database settings.
  *
  * Exported so the `DB_*` env preference (see below) can be pinned by direct
- * unit tests — the same pattern as `resolvePoolOptions`/`splitSqlStatements`.
+ * unit tests — the same pattern as `resolvePoolOptions`.
  * It is not re-exported from `src/index.ts`, so it stays internal.
  */
 /**

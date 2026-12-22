@@ -4,7 +4,11 @@
  */
 
 import { describe, expect, it } from 'bun:test'
-import { deriveDownStatements, splitSqlStatements } from '../src/actions/migrate-rollback'
+import { deriveDownStatements } from '../src/actions/migrate-rollback'
+import { splitSqlStatements as split } from '../src/sql-statements'
+
+/** As the rollback reads a migration: without its comments. */
+const splitSqlStatements = (sql: string): string[] => split(sql, { comments: 'none' })
 
 describe('splitSqlStatements (#1048)', () => {
   it('splits on `;` but ignores semicolons in strings and comments', () => {
