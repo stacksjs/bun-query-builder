@@ -1,3 +1,17 @@
+[Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.14...v0.6.15)
+
+## 🐛 Bug Fixes
+
+- **migrations**: keep the body of a trigger in one statement ([cf0680d](https://github.com/stacksjs/bun-query-builder/commit/cf0680d)) _(by Chris <chris@stacksjs.com>)_
+
+## 🔧 Chores
+
+- release v0.6.15 ([91d1e5c](https://github.com/stacksjs/bun-query-builder/commit/91d1e5c)) _(by Chris <chris@stacksjs.com>)_
+
+## Contributors
+
+- _Chris <chris@stacksjs.com>_
+
 [Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.13...v0.6.14)
 
 ## ✨ Features
