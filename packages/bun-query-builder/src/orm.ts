@@ -45,6 +45,8 @@ import { applySqliteBootstrapPragmas } from './sqlite-pragmas'
 import { createFakerCompatLayer } from './faker-compat'
 import { normalizeRelationEntry, normalizeRelationList } from './relation-utils'
 import { singularizerFor, toTableName as sharedToTableName } from './inflect'
+import type { SnakeCase } from './snake-case'
+import { snakeCase } from './snake-case'
 import type { WhereTerm } from './sql-fragments'
 import { countPlaceholders, quoteIdentifierForDialect, renderInPredicate, renderWhereTerms, toDialectPlaceholders } from './sql-fragments'
 
@@ -475,12 +477,6 @@ type InferModelAttributes<TDef extends ModelDefinition> = {
     : InferAttributeType<TDef['attributes'][K]>
 }
 
-type SnakeCase<S extends string> = S extends `${infer C}${infer Rest}`
-  ? C extends Lowercase<C>
-    ? `${C}${SnakeCase<Rest>}`
-    : `_${Lowercase<C>}${SnakeCase<Rest>}`
-  : S
-
 type SnakeCaseAttributes<TDef extends ModelDefinition> = {
   [K in keyof InferModelAttributes<TDef> & string as SnakeCase<K>]: InferModelAttributes<TDef>[K]
 }
@@ -527,11 +523,11 @@ type SystemFields<TDef extends ModelDefinition> =
  */
 type BelongsToFkOf<E> =
   E extends string
-    ? `${SnakeCase<Uncapitalize<E>>}_id`
+    ? `${SnakeCase<E>}_id`
     : E extends { foreignKey: infer F extends string }
       ? F
       : E extends { model: infer M extends string }
-        ? `${SnakeCase<Uncapitalize<M>>}_id`
+        ? `${SnakeCase<M>}_id`
         : never
 
 /**
@@ -2423,13 +2419,15 @@ function quotedTable(name: string): string {
 }
 
 /**
- * Convert PascalCase model name to snake_case for foreign key convention.
- * e.g., 'OrderItem' -> 'order_item', 'User' -> 'user'
+ * The column a declared name is stored in, and the prefix of a foreign key
+ * derived from a model name: `snakeCase`, which the migration generator uses
+ * too, cached because this runs per attribute on every read and write.
+ * e.g., 'apiURL' -> 'api_url', 'OrderItem' -> 'order_item', 'User' -> 'user'
  */
 function toSnakeCase(str: string): string {
   let cached = snakeCaseCache.get(str)
   if (cached !== undefined) return cached
-  cached = str.replace(/([A-Z])/g, '_$1').toLowerCase().replace(/^_/, '')
+  cached = snakeCase(str)
   snakeCaseCache.set(str, cached)
   return cached
 }
@@ -5386,7 +5384,7 @@ export function createTableFromModel(definition: ModelDefinition): void {
 
     for (const [attrName, attr] of Object.entries(definition.attributes)) {
       // Column names are snake_case — that is what the migration generator emits
-      // (see snakeCase() in migrations.ts) and what every ORM read/write path
+      // (see snake-case.ts) and what every ORM read/write path
       // normalizes to (see normalizeAttributeKeys). Emitting the raw declaration
       // key created a `escalationCount` column that no query ever addressed, so
       // any insert touching a camelCase attribute failed with "no such column".

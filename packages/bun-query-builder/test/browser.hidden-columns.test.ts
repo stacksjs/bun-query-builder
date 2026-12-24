@@ -35,4 +35,22 @@ describe('browser toJSON() and multi-word hidden attributes', () => {
     expect(json).not.toContain('sha256$digest')
     expect(json).toContain('Production')
   })
+
+  it('drops the column form of a name that ends in an acronym', async () => {
+    globalThis.fetch = (async () => new Response(JSON.stringify({ data: { id: 1, name: 'Production', signing_key: 'sha256$digest' } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as any
+    const Signer = createBrowserModel({
+      name: 'Signer',
+      table: 'signers',
+      attributes: {
+        name: { fillable: true },
+        signingKEY: { hidden: true },
+      },
+    } as const)
+    const json = JSON.stringify((await Signer.find(1))?.toJSON())
+    expect(json).not.toContain('sha256$digest')
+    expect(json).toContain('Production')
+  })
 })

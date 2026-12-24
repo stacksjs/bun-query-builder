@@ -38,6 +38,7 @@
 
 import type { FactoryFaker } from './faker-compat'
 import type { ValidationType } from './schema'
+import type { SnakeCase } from './snake-case'
 
 // Local mirror of the runtime PivotColumnAttribute shape (kept structural so we
 // don't take a hard dep on schema.ts at the type-inference layer).
@@ -158,11 +159,11 @@ type PrimaryKeyOf<TDef> = TDef extends { primaryKey: infer PK extends string } ?
  */
 type BelongsToFkOf<E> =
   E extends string
-    ? `${SnakeCase<Uncapitalize<E>>}_id`
+    ? `${SnakeCase<E>}_id`
     : E extends { foreignKey: infer F extends string }
       ? F
       : E extends { model: infer M extends string }
-        ? `${SnakeCase<Uncapitalize<M>>}_id`
+        ? `${SnakeCase<M>}_id`
         : never
 
 /**
@@ -180,13 +181,6 @@ type BelongsToKeys<TDef> =
         ? BelongsToFkOf<W>
         : never
     : never
-
-/** camelCase -> snake_case, matching the column names migrations emit. */
-type SnakeCase<S extends string> = S extends `${infer C}${infer Rest}`
-  ? C extends Lowercase<C>
-    ? `${C}${SnakeCase<Rest>}`
-    : `_${Lowercase<C>}${SnakeCase<Rest>}`
-  : S
 
 // ============================================================================
 // Single attribute type inference

@@ -1,4 +1,5 @@
 import type { FactoryFaker } from './faker-compat'
+import type { SnakeCase } from './snake-case'
 // Minimal schema/type definitions to describe models and attributes
 
 /**
@@ -337,16 +338,10 @@ type ExtractAttrType<A> =
           ? D
           : unknown
 
-type SchemaSnakeCase<S extends string> = S extends `${infer C}${infer Rest}`
-  ? C extends Lowercase<C>
-    ? `${C}${SchemaSnakeCase<Rest>}`
-    : `_${Lowercase<C>}${SchemaSnakeCase<Rest>}`
-  : S
-
 type SchemaBelongsToFkOf<E> =
-  E extends string ? `${SchemaSnakeCase<Uncapitalize<E>>}_id`
+  E extends string ? `${SnakeCase<E>}_id`
     : E extends { foreignKey: infer F extends string } ? F
-      : E extends { model: infer M extends string } ? `${SchemaSnakeCase<Uncapitalize<M>>}_id`
+      : E extends { model: infer M extends string } ? `${SnakeCase<M>}_id`
         : never
 
 type SchemaBelongsToKeys<M> =

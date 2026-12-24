@@ -33,6 +33,7 @@ import type {
 } from '../type-inference'
 import type { SelectQueryBuilder, TableRelationName, TypedSelectQueryBuilder } from '../client'
 import type { DatabaseSchema } from '../schema'
+import type { SnakeCase } from '../snake-case'
 import { raw } from '../client'
 import { createModel, type ModelDefinition } from '../orm'
 import { defineModel } from '../model'
@@ -1222,6 +1223,15 @@ type CN5 = Expect<Equal<Extract<LedgerCols, 'account_id' | 'reviewer_id'>, 'acco
 // declared attributes are valid in their snake_case column form too
 // eslint-disable-next-line pickier/no-unused-vars
 type CN6 = Expect<Equal<Extract<LedgerCols, 'amount_cents'>, 'amount_cents'>>
+// an acronym stays one word, as it does in the column the generator emits
+// eslint-disable-next-line pickier/no-unused-vars
+type SC1 = Expect<Equal<SnakeCase<'apiURL' | 'oauthID' | 'aBC'>, 'api_url' | 'oauth_id' | 'a_bc'>>
+// eslint-disable-next-line pickier/no-unused-vars
+type SC2 = Expect<Equal<SnakeCase<'HTMLParser' | 'APIKey' | 'OrderItem'>, 'html_parser' | 'api_key' | 'order_item'>>
+// eslint-disable-next-line pickier/no-unused-vars
+type SC3 = Expect<Equal<SnakeCase<'p256dh' | 'sha256Sum' | 'S3Key' | 'line2B'>, 'p256dh' | 'sha256_sum' | 's3_key' | 'line2_b'>>
+// eslint-disable-next-line pickier/no-unused-vars
+type SC4 = Expect<Equal<SnakeCase<'created_at' | '_private' | 'API_KEY'>, 'created_at' | '_private' | 'api_key'>>
 
 // A bare-string morphOne is a relation name
 // eslint-disable-next-line pickier/no-unused-vars

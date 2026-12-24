@@ -18,14 +18,7 @@
  */
 
 import { describe, expect, it } from 'bun:test'
-
-/** Kept in step with `snakeCase` in `src/migrations.ts`. */
-function snakeCase(str: string): string {
-  return str
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
-    .replace(/([a-z\d])([A-Z])/g, '$1_$2')
-    .toLowerCase()
-}
+import { snakeCase } from '../src/snake-case'
 
 describe('column names from model attributes', () => {
   it('splits on a case change, which is where the boundary is', () => {

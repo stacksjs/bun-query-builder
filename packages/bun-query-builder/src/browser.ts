@@ -40,6 +40,7 @@ import type { BrowserConfig } from './types'
 // ============================================================================
 
 import type { FactoryFaker } from './faker-compat'
+import { snakeCase } from './snake-case'
 
 // Primitive type mappings
 type PrimitiveTypeMap = {
@@ -838,7 +839,7 @@ class BrowserModelInstance<
     for (const [key, attr] of Object.entries(this._definition.attributes)) {
       if (attr.hidden) {
         hidden.add(key)
-        hidden.add(key.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`))
+        hidden.add(snakeCase(key))
       }
     }
 

@@ -17,6 +17,7 @@ import { answersInPlace, isTemplateStatement, syncConnection } from './sync-conn
 import { callerContext, openModelTransaction } from './model-transaction'
 import { resolvePivot } from './pivot'
 import { singularizerFor } from './inflect'
+import { snakeCase } from './snake-case'
 import type { WhereTerm } from './sql-fragments'
 import { countPlaceholders, FALSE_PREDICATE, mapPlaceholders, quoteIdentifierForDialect, renderInPredicate, renderWhereTerms, scanTopLevelKeywords } from './sql-fragments'
 
@@ -7594,7 +7595,7 @@ export function createQueryBuilder<DB extends AnyDatabaseSchema>(state?: Partial
             }
             else {
               const lowerFirst = raw.charAt(0).toLowerCase() + raw.slice(1)
-              const snake = raw.replace(/([A-Z])/g, '_$1').toLowerCase().replace(/^_/, '')
+              const snake = snakeCase(raw)
               const available: string[] = schema ? Object.keys(((schema as any)[String(table)]?.columns) ?? {}) : []
               chosen = [snake, lowerFirst, lowerFirst.toLowerCase()].find(n => available.includes(n)) ?? snake
               dynamicWhereColumnCache.set(cacheKey, chosen)
