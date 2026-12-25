@@ -1,3 +1,21 @@
+[Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.15...v0.6.16)
+
+## ✨ Features
+
+- **postgres**: open connections with configured session parameters ([9f3e773](https://github.com/stacksjs/bun-query-builder/commit/9f3e773)) _(by Chris <chris@stacksjs.com>)_
+
+## 🐛 Bug Fixes
+
+- **orm**: name acronym columns the way migrations do ([367a946](https://github.com/stacksjs/bun-query-builder/commit/367a946)) _(by Chris <chris@stacksjs.com>)_
+
+## 🔧 Chores
+
+- release v0.6.16 ([4c21085](https://github.com/stacksjs/bun-query-builder/commit/4c21085)) _(by Chris <chris@stacksjs.com>)_
+
+## Contributors
+
+- _Chris <chris@stacksjs.com>_
+
 [Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.14...v0.6.15)
 
 ## 🐛 Bug Fixes
