@@ -129,6 +129,12 @@ still answers in place, and a program whose transaction callbacks are not
 A statement issued inside such a transaction is in code that awaits it, so it
 answers with a promise whenever it has to wait for a lock, whoever holds it.
 
+SQLite follows the same rule for models, which have a connection of their own
+beside the builder's. A model call that needs a lock an open transaction has
+answers with a promise and runs when that transaction ends; after
+`models.timeoutMs` it is refused with `SQLITE_BUSY`. One that needs no such
+lock, as a read on a WAL database, answers in place.
+
 A lock held by another process is a different matter: the query waits for it,
 as it would in any synchronous program. So a MySQL or Postgres statement, from
 a model or from the query builder, has a limit, 30 seconds by default, after
