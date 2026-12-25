@@ -15,6 +15,7 @@ import { bunSql, getOrCreateBunSql, resetConnection, resolveLibSQLTarget } from 
 import { answersHere, isThenable, settle, standingFor, wait as waitFor } from './settle'
 import { answersInPlace, isTemplateStatement, syncConnection } from './sync-connection'
 import { callerContext, openModelTransaction } from './model-transaction'
+import { holdSqlite } from './sqlite-hold'
 import { resolvePivot } from './pivot'
 import { singularizerFor } from './inflect'
 import { snakeCase } from './snake-case'
@@ -9388,7 +9389,7 @@ export function createQueryBuilder<DB extends AnyDatabaseSchema>(state?: Partial
         // caller handed in may be another database entirely, so its
         // transactions leave the model layer where it was.
         const bindsModels = nested ? state?.bindsModels === true : state?.sql === undefined
-        const runWith = (attempt: number): any => {
+        const runWith = (attempt: number, held: ReturnType<typeof holdSqlite>): any => {
           return settle(function* (): Generator<unknown, any, unknown> {
             opts.logger?.({ type: 'start', attempt })
             const start = Date.now()
@@ -9452,8 +9453,9 @@ export function createQueryBuilder<DB extends AnyDatabaseSchema>(state?: Partial
                   }
                 }
                 const models = bindsModels ? openModelTransaction(tx) : undefined
+                const callback = (): any => models ? models.run(() => fn(qb)) : fn(qb)
                 try {
-                  const res = (yield* wait(inCaller(() => models ? models.run(() => fn(qb)) : fn(qb))))
+                  const res = (yield* wait(inCaller(() => held ? held.run(callback) : callback())))
                   const durationMs = Date.now() - start
                   opts.logger?.({ type: 'commit', attempt, durationMs })
                   return res
@@ -9472,7 +9474,16 @@ export function createQueryBuilder<DB extends AnyDatabaseSchema>(state?: Partial
         // Retry on common serialization/deadlock errors
         for (;;) {
           try {
-            const answer = runWith(attempt + 1)
+            // Held past the end of the callback, until COMMIT or ROLLBACK.
+            const held = nested ? undefined : holdSqlite(txConn)
+            const answer = settle(function* (): Generator<unknown, any, unknown> {
+              try {
+                return yield* wait(runWith(attempt + 1, held))
+              }
+              finally {
+                held?.release()
+              }
+            })
             waited ||= isThenable(answer)
             out = (yield* wait(answer))
             break

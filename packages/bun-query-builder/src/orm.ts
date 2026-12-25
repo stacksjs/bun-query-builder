@@ -24,8 +24,6 @@
  * ```
  */
 
-import { realpathSync } from 'node:fs'
-import { resolve as resolvePath } from 'node:path'
 import { Database, type SQLQueryBindings } from 'bun:sqlite'
 import type { FactoryFaker } from './faker-compat'
 import type { PaginateOptions } from './client'
@@ -41,6 +39,7 @@ import { buildMigrationPlan } from './migrations'
 import { currentModelTransaction } from './model-transaction'
 import { DEFAULT_STATEMENT_TIMEOUT_MS } from './sync-driver'
 import { closeSyncDriver, syncDriverFor } from './sync-transport'
+import { sameSqliteFile, whenSqliteIsFree } from './sqlite-hold'
 import { applySqliteBootstrapPragmas } from './sqlite-pragmas'
 import { createFakerCompatLayer } from './faker-compat'
 import { normalizeRelationEntry, normalizeRelationList } from './relation-utils'
@@ -908,60 +907,41 @@ class SqliteExecutor implements OrmExecutor {
    */
   constructor(public readonly sqliteDb: Database, private readonly beforeStatement?: () => void) {}
 
-  all(sql: string, params: unknown[]): Record<string, unknown>[] {
+  /** One statement: its bindings, the query hooks around it, and the wait for a transaction elsewhere that has its lock. */
+  private statement<T>(sql: string, params: unknown[], kind: QueryKind, answer: (bound: Bindings) => T, count: (result: T) => number): T {
     this.beforeStatement?.()
     const bound = serializeBindings(params) as Bindings
     const hooks = activeOrmQueryHooks()
     if (!hooks)
-      return this.sqliteDb.query(sql).all(...bound) as Record<string, unknown>[]
-    const tracker = beginOrmQueryHook(hooks, sql, bound, 'select')
-    try {
-      const rows = this.sqliteDb.query(sql).all(...bound) as Record<string, unknown>[]
-      tracker.finish(rows.length)
-      return rows
-    }
-    catch (error) {
-      tracker.fail(error)
-      throw error
-    }
+      return whenSqliteIsFree(this.sqliteDb, () => answer(bound))
+    const self = this
+    return settle(function* (): Generator<unknown, T, unknown> {
+      const tracker = beginOrmQueryHook(hooks, sql, bound, kind)
+      try {
+        const result = (yield* wait(whenSqliteIsFree(self.sqliteDb, () => answer(bound)))) as T
+        tracker.finish(count(result))
+        return result
+      }
+      catch (error) {
+        tracker.fail(error)
+        throw error
+      }
+    })
+  }
+
+  all(sql: string, params: unknown[]): Record<string, unknown>[] {
+    return this.statement(sql, params, 'select', bound => this.sqliteDb.query(sql).all(...bound) as Record<string, unknown>[], rows => rows.length)
   }
 
   get(sql: string, params: unknown[]): Record<string, unknown> | undefined {
-    this.beforeStatement?.()
-    const bound = serializeBindings(params) as Bindings
-    const hooks = activeOrmQueryHooks()
-    if (!hooks)
-      return (this.sqliteDb.query(sql).get(...bound) as Record<string, unknown> | null) ?? undefined
-    const tracker = beginOrmQueryHook(hooks, sql, bound, 'select')
-    try {
-      const row = (this.sqliteDb.query(sql).get(...bound) as Record<string, unknown> | null) ?? undefined
-      tracker.finish(row === undefined ? 0 : 1)
-      return row
-    }
-    catch (error) {
-      tracker.fail(error)
-      throw error
-    }
+    return this.statement(sql, params, 'select', bound => (this.sqliteDb.query(sql).get(...bound) as Record<string, unknown> | null) ?? undefined, row => row === undefined ? 0 : 1)
   }
 
   run(sql: string, params: unknown[]): RunResult {
-    this.beforeStatement?.()
-    const bound = serializeBindings(params) as Bindings
-    const hooks = activeOrmQueryHooks()
-    if (!hooks) {
+    return this.statement(sql, params, inferOrmQueryKind(sql), (bound) => {
       const r = this.sqliteDb.run(sql, bound)
       return { changes: r.changes, lastInsertId: r.lastInsertRowid }
-    }
-    const tracker = beginOrmQueryHook(hooks, sql, bound, inferOrmQueryKind(sql))
-    try {
-      const r = this.sqliteDb.run(sql, bound)
-      tracker.finish(r.changes)
-      return { changes: r.changes, lastInsertId: r.lastInsertRowid }
-    }
-    catch (error) {
-      tracker.fail(error)
-      throw error
-    }
+    }, result => result.changes)
   }
 
   insert(sql: string, params: unknown[]): RunResult {
@@ -1279,22 +1259,6 @@ function executorOn(connection: object, configured: OrmExecutor): OrmExecutor | 
       },
     },
   })
-}
-
-function sameSqliteFile(left: Database, right: Database): boolean {
-  const file = (db: Database): string | null => {
-    const name = db.filename
-    if (!name || name === ':memory:' || name.startsWith('file::memory:'))
-      return null
-    try {
-      return realpathSync(name)
-    }
-    catch {
-      return resolvePath(name)
-    }
-  }
-  const a = file(left)
-  return a !== null && a === file(right)
 }
 
 function configuredExecutor(): OrmExecutor {
