@@ -372,6 +372,14 @@ export interface DatabaseConfig {
   /** Connection-pool tuning passed through to the Bun SQL driver. See {@link PoolConfig}. */
   pool?: PoolConfig
   /**
+   * Postgres settings every connection opens with, by name:
+   * `{ lock_timeout: 5000 }`. They are sent in the startup message, so they
+   * hold on every pooled connection and on the model layer's own; a `SET`
+   * reaches only the connection it ran on. `TimeZone` is always UTC. Set it to
+   * `undefined` to send none. The other databases ignore it.
+   */
+  sessionParameters?: Record<string, string | number | undefined>
+  /**
    * Bearer token for a libSQL server (a Turso database token).
    *
    * Only read when the dialect is `sqlite` and `url` is a libSQL URL

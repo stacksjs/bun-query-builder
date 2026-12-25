@@ -865,7 +865,7 @@ export function networkConnectionTarget(connectionString: string = createConnect
     options: {
       ...poolOptions,
       ...(database ? { database } : {}),
-      ...(postgres ? { connection: { ...POSTGRES_SESSION_PARAMETERS } } : {}),
+      ...(postgres ? { connection: { ...resolveSessionParameters(config.database.sessionParameters), ...POSTGRES_SESSION_PARAMETERS } } : {}),
     },
   }
 }
@@ -882,6 +882,13 @@ export function networkConnectionTarget(connectionString: string = createConnect
  * `SET` would reach only the one it ran on.
  */
 const POSTGRES_SESSION_PARAMETERS = { TimeZone: 'UTC' } as const
+
+/** The configured `database.sessionParameters` as the strings the startup message carries. */
+function resolveSessionParameters(parameters: DatabaseConfig['sessionParameters']): Record<string, string> {
+  return Object.fromEntries(Object.entries(parameters ?? {})
+    .filter(([, value]) => value !== undefined)
+    .map(([name, value]) => [name, String(value)]))
+}
 
 export function getBunSql(): SQL {
   const dialect = config.dialect
@@ -976,6 +983,7 @@ export function connectionSignature(): string {
     // Compared, never logged: a rotated token must open a new connection.
     authToken: d.authToken,
     pool: resolvePoolOptions(d.pool),
+    sessionParameters: resolveSessionParameters(d.sessionParameters),
   })
 }
 

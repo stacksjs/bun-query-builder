@@ -495,4 +495,15 @@ setConfig({
 })
 ```
 
+On Postgres, `database.sessionParameters` sets server settings for every
+connection as it opens. A `SET` reaches only the one pooled connection it ran
+on. For example, to make a migration give up on a held table rather than keep
+every later query on it waiting:
+
+```ts
+setConfig({
+  database: { sessionParameters: { lock_timeout: 5000 } },
+})
+```
+
 The CLI is designed to integrate seamlessly with modern development workflows, from local development to production monitoring. Choose the right commands and options for your specific use case and environment.
