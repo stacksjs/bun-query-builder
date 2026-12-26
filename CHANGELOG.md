@@ -1,3 +1,18 @@
+[Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.16...v0.6.17)
+
+## 🐛 Bug Fixes
+
+- **sqlite**: finalize EXPLAIN statements instead of caching them ([53a41e6](https://github.com/stacksjs/bun-query-builder/commit/53a41e6)) _(by Chris <chris@stacksjs.com>)_
+- **sqlite**: let a model call wait for an open transaction without blocking (#1224) ([b08771b](https://github.com/stacksjs/bun-query-builder/commit/b08771b)) _(by Chris <chris@stacksjs.com>)_ ([#1224](https://github.com/stacksjs/bun-query-builder/issues/1224), [#1224](https://github.com/stacksjs/bun-query-builder/issues/1224), [#3757](https://github.com/stacksjs/bun-query-builder/issues/3757))
+
+## 🔧 Chores
+
+- release v0.6.17 ([6610b9d](https://github.com/stacksjs/bun-query-builder/commit/6610b9d)) _(by Chris <chris@stacksjs.com>)_
+
+## Contributors
+
+- _Chris <chris@stacksjs.com>_
+
 [Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.15...v0.6.16)
 
 ## ✨ Features
