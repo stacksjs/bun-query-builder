@@ -1,5 +1,8 @@
 import { Database } from 'bun:sqlite'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { config } from '../src/config'
 import { getOrCreateBunSql, resetConnection } from '../src/db'
 
@@ -68,6 +71,39 @@ describe('SQLite statement reuse', () => {
       prepare.mockRestore()
     }
   })
+
+  for (const [label, explain, params] of [
+    ['with parameters', 'EXPLAIN QUERY PLAN SELECT * FROM plots WHERE id = ?', [1]],
+    ['without parameters', 'EXPLAIN QUERY PLAN SELECT * FROM plots', []],
+    ['after a comment', '/* why */ -- slow\nexplain SELECT * FROM plots WHERE id = ?', [1]],
+  ] as const) {
+    it(`reads fresh rows and can still write after an EXPLAIN ${label}`, async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'bqb-explain-'))
+      const file = join(directory, 'app.sqlite')
+      config.database.database = file
+      resetConnection()
+      const other = new Database(file, { create: true })
+      try {
+        const sql = getOrCreateBunSql()
+        await sql.unsafe('CREATE TABLE plots (id INTEGER PRIMARY KEY, crop TEXT)')
+        await sql.unsafe('INSERT INTO plots (crop) VALUES (?)', ['oats'])
+        expect((await sql.unsafe(explain, [...params]) as unknown[]).length).toBeGreaterThan(0)
+        await sql.unsafe('SELECT * FROM plots')
+
+        // Another connection writes, as a second process or a worker would.
+        other.run('UPDATE plots SET crop = ?', ['rye'])
+
+        expect(await sql.unsafe('SELECT crop FROM plots')).toEqual([{ crop: 'rye' }])
+        await sql.unsafe('UPDATE plots SET crop = ?', ['barley'])
+        expect(other.query('SELECT crop FROM plots').all()).toEqual([{ crop: 'barley' }])
+      }
+      finally {
+        other.close()
+        resetConnection()
+        rmSync(directory, { recursive: true, force: true })
+      }
+    })
+  }
 
   it('freshly prepares repeated PRAGMA assignments', async () => {
     const sql = getOrCreateBunSql()

@@ -213,6 +213,15 @@ function skipQuoted(sql: string, start: number, quote: string): number {
 // can apply settings during preparation, so they must still be prepared fresh.
 const CACHEABLE_SQLITE_STATEMENT = /^\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE|REPLACE)\b/i
 
+// SQLite does not end an EXPLAIN when its last row has been read, only when it
+// is reset or finalized. Left in the cache it stays active, and then no later
+// read on the connection lets go of its snapshot either: the connection keeps
+// answering with old rows, and every write fails with SQLITE_BUSY_SNAPSHOT as
+// soon as another connection has written, whatever the busy timeout.
+// Any mention counts: a needless fresh statement costs little, a missed EXPLAIN
+// the connection.
+const SQLITE_EXPLAIN = /\bEXPLAIN\b/i
+
 class SQLiteWrapper {
   private db: Database
   private deferredInserts: SQLiteDeferredInserts | undefined
@@ -334,7 +343,7 @@ class SQLiteWrapper {
     // Statements with no parameter slots are safe to reuse without arguments.
     // A parameterized statement retains old bindings, so omitted arguments
     // still need a fresh statement. Let SQLite identify actual placeholders.
-    const cacheable = bound.params.length > 0 || CACHEABLE_SQLITE_STATEMENT.test(bound.sql)
+    const cacheable = bound.params.length > 0 ? !SQLITE_EXPLAIN.test(bound.sql) : CACHEABLE_SQLITE_STATEMENT.test(bound.sql)
     const prepared = cacheable ? this.db.query(bound.sql) : this.db.prepare(bound.sql)
     const reprepared = cacheable && bound.params.length === 0 && prepared.paramsCount > 0
     const stmt = reprepared ? this.db.prepare(bound.sql) : prepared
