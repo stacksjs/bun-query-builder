@@ -269,7 +269,7 @@ describe('the normally packed public declaration surface', () => {
     await writeFile(join(fixture, 'package.json'), JSON.stringify({
       name: 'query-builder-build-output-fixture', version: '1.0.0', type: 'module', files: ['dist'],
     }))
-    for (const entry of ['index.ts', 'runtime.ts', 'browser.ts', 'dynamodb/index.ts'])
+    for (const entry of ['index.ts', 'runtime.ts', 'browser.ts', 'inspect.ts', 'dynamodb/index.ts'])
       await writeFile(join(fixture, 'src', entry), 'export const current = 42\n')
     await writeFile(join(fixture, 'bin/cli.ts'), "console.log('current fixture')\n")
     // Not an entrypoint: the build copies it, since nothing imports an augmentation.
