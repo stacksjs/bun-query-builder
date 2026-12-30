@@ -66,5 +66,10 @@ export type {
 
 export { toDialectPlaceholders } from './sql-fragments'
 
+export { readCatalog } from './catalog'
+export type { Catalog, CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogRoutine, CatalogRunner, CatalogTable, CatalogTableKind, ReadCatalogOptions } from './catalog'
+export { isReadOnlySql, scanStatements } from './sql-scan'
+export type { ScannedStatement, StatementKind } from './sql-scan'
+
 export { auditSchemaDrift, familyOfDeclared, familyOfSqlType, formatSchemaDrift, satisfies } from './actions/schema-drift'
 export type { ColumnDrift, SchemaDrift, TypeFamily } from './actions/schema-drift'

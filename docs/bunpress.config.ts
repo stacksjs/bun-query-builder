@@ -33,7 +33,8 @@ export default {
           items: [
             { text: 'Transactions', link: '/guide/transactions' },
             { text: 'Aggregations', link: '/aggregations' },
-            { text: 'Raw Queries', link: '/raw-queries' }
+            { text: 'Raw Queries', link: '/raw-queries' },
+            { text: 'Inspecting a Database', link: '/advanced/inspecting' }
           ]
         },
         {
