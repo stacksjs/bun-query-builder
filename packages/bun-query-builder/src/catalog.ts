@@ -1,5 +1,4 @@
 import type { SupportedDialect } from './types'
-import { isMysqlLike } from './config'
 
 /**
  * Everything a database client shows about a database, read over a connection
@@ -101,7 +100,8 @@ export async function readCatalog(run: CatalogRunner, dialect: SupportedDialect,
   const rows: Rows = async (sql, params) => await run(sql, params) as Record<string, unknown>[]
   if (dialect === 'postgres')
     return readPostgres(rows, options)
-  if (isMysqlLike(dialect))
+  // Not `isMysqlLike` from the config: that would load a project's settings into a reader that has none.
+  if (dialect === 'mysql' || dialect === 'singlestore' || dialect === 'vitess')
     return readMysql(rows, dialect, options)
   return readSqlite(rows, options)
 }

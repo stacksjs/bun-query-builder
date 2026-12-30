@@ -18,7 +18,7 @@ await rm('./dist', { recursive: true, force: true })
 const result = await Bun.build({
   splitting: true,
   minify: true,
-  entrypoints: ['src/index.ts', 'src/runtime.ts', 'src/browser.ts', 'src/dynamodb/index.ts', 'bin/cli.ts'],
+  entrypoints: ['src/index.ts', 'src/runtime.ts', 'src/browser.ts', 'src/inspect.ts', 'src/dynamodb/index.ts', 'bin/cli.ts'],
   outdir: './dist',
   target: 'bun',
   external: [
@@ -30,7 +30,7 @@ const result = await Bun.build({
   ],
   plugins: [dts({
     root: './src',
-    entrypoints: ['index.ts', 'runtime.ts', 'browser.ts', 'dynamodb/index.ts'],
+    entrypoints: ['index.ts', 'runtime.ts', 'browser.ts', 'inspect.ts', 'dynamodb/index.ts'],
   })],
 })
 

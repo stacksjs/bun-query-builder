@@ -22,6 +22,8 @@ for (const table of catalog.tables)
   console.log(table.schema, table.name, table.kind, table.primaryKey)
 ```
 
+Import from `bun-query-builder/inspect` where only these functions are needed. It loads no configuration and no driver, and it works in a browser.
+
 With `bun:sqlite`:
 
 ```ts

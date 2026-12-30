@@ -90,3 +90,10 @@ describe('what a client warns about or adds', () => {
     expect(limitable('DELETE FROM a')).toBe(false)
   })
 })
+
+test('the inspect entry works in a page: nothing from Bun, Node or the configuration', async () => {
+  const build = await Bun.build({ entrypoints: [`${import.meta.dir}/../src/inspect.ts`], target: 'browser' })
+  const code = await build.outputs[0]!.text()
+  expect(code).not.toMatch(/\bfrom\s*["'](?:bun|node:)|bunfig|process\.env/)
+  expect(code.length).toBeLessThan(80_000)
+})
