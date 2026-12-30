@@ -8,7 +8,9 @@ import { isMysqlLike } from './config'
  */
 
 /** Runs one query and answers with its rows as objects. Placeholders are the dialect's own: `$1` or `?`. */
-export type CatalogRunner = (sql: string, params: unknown[]) => Promise<any[]> | any[]
+export type CatalogRunner = (sql: string, params: unknown[]) => Promise<unknown[]> | unknown[]
+
+type Rows = (sql: string, params: unknown[]) => Promise<Record<string, unknown>[]>
 
 export type CatalogTableKind = 'table' | 'partition' | 'foreign' | 'virtual' | 'view' | 'materialized-view'
 
@@ -96,11 +98,12 @@ export interface ReadCatalogOptions {
 }
 
 export async function readCatalog(run: CatalogRunner, dialect: SupportedDialect, options: ReadCatalogOptions = {}): Promise<Catalog> {
+  const rows: Rows = async (sql, params) => await run(sql, params) as Record<string, unknown>[]
   if (dialect === 'postgres')
-    return readPostgres(run, options)
+    return readPostgres(rows, options)
   if (isMysqlLike(dialect))
-    return readMysql(run, dialect, options)
-  return readSqlite(run, options)
+    return readMysql(rows, dialect, options)
+  return readSqlite(rows, options)
 }
 
 const text = (value: unknown): string => value == null ? '' : value instanceof Uint8Array ? new TextDecoder().decode(value) : String(value)
@@ -119,7 +122,7 @@ const PG_KINDS: Record<string, CatalogTableKind> = { r: 'table', p: 'table', f: 
 const PG_ACTIONS: Record<string, string> = { a: 'NO ACTION', r: 'RESTRICT', c: 'CASCADE', n: 'SET NULL', d: 'SET DEFAULT' }
 const PG_ROUTINES: Record<string, CatalogRoutine['kind']> = { f: 'function', p: 'procedure', a: 'aggregate', w: 'window' }
 
-async function readPostgres(run: CatalogRunner, options: ReadCatalogOptions): Promise<Catalog> {
+async function readPostgres(run: Rows, options: ReadCatalogOptions): Promise<Catalog> {
   const [about] = await run(`SELECT current_setting('server_version') AS version, current_schema() AS schema`, [])
   const schemas = (await run(`SELECT nspname AS name FROM pg_catalog.pg_namespace
     WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema' AND pg_catalog.has_schema_privilege(oid, 'USAGE')
@@ -236,7 +239,7 @@ async function readPostgres(run: CatalogRunner, options: ReadCatalogOptions): Pr
 
   const MYSQL_SYSTEM = ['information_schema', 'mysql', 'performance_schema', 'sys', 'cluster', 'memsql']
 
-  async function readMysql(run: CatalogRunner, dialect: SupportedDialect, options: ReadCatalogOptions): Promise<Catalog> {
+  async function readMysql(run: Rows, dialect: SupportedDialect, options: ReadCatalogOptions): Promise<Catalog> {
     const [about] = await run('SELECT VERSION() AS version, DATABASE() AS `schema`', [])
     const schemas = (await run('SELECT SCHEMA_NAME AS name FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME', []))
       .map(row => text(row.name)).filter(name => !MYSQL_SYSTEM.includes(name.toLowerCase()))
@@ -330,7 +333,7 @@ async function readPostgres(run: CatalogRunner, options: ReadCatalogOptions): Pr
   const quoted = (name: string): string => `"${name.replaceAll('"', '""')}"`
   const SQLITE_KINDS: Record<string, CatalogTableKind> = { table: 'table', view: 'view', virtual: 'virtual' }
 
-  async function readSqlite(run: CatalogRunner, options: ReadCatalogOptions): Promise<Catalog> {
+  async function readSqlite(run: Rows, options: ReadCatalogOptions): Promise<Catalog> {
     const [about] = await run('SELECT sqlite_version() AS version', [])
     const schemas = (await run('PRAGMA database_list', [])).map(row => text(row.name))
     const catalog: Catalog = { dialect: 'sqlite', version: text(about?.version), schema: 'main', schemas, tables: [], routines: [] }
@@ -363,7 +366,7 @@ async function readPostgres(run: CatalogRunner, options: ReadCatalogOptions): Pr
     return catalog
   }
 
-  async function readSqliteTable(run: CatalogRunner, table: CatalogTable, withoutRowid: boolean): Promise<void> {
+  async function readSqliteTable(run: Rows, table: CatalogTable, withoutRowid: boolean): Promise<void> {
     const from = `${quoted(table.schema)}.`
     const [definition] = await run(`SELECT sql FROM ${from}sqlite_master WHERE name = ? AND type IN ('table', 'view')`, [table.name])
     const keys: [position: number, name: string][] = []
