@@ -1,3 +1,21 @@
+[Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.17...v0.6.18)
+
+## ✨ Features
+
+- read any database's catalog and say what a script does ([16f7a95](https://github.com/stacksjs/bun-query-builder/commit/16f7a95)) _(by Chris <chris@stacksjs.com>)_
+
+## 🐛 Bug Fixes
+
+- **catalog**: keep any out of the published runner type ([4562755](https://github.com/stacksjs/bun-query-builder/commit/4562755)) _(by Chris <chris@stacksjs.com>)_
+
+## 🔧 Chores
+
+- release v0.6.18 ([2217af1](https://github.com/stacksjs/bun-query-builder/commit/2217af1)) _(by Chris <chris@stacksjs.com>)_
+
+## Contributors
+
+- _Chris <chris@stacksjs.com>_
+
 [Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.16...v0.6.17)
 
 ## 🐛 Bug Fixes
