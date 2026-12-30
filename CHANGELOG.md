@@ -1,3 +1,21 @@
+[Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.18...v0.6.19)
+
+## ✨ Features
+
+- load the catalog reader and the statement scanner on their own ([31deaba](https://github.com/stacksjs/bun-query-builder/commit/31deaba)) _(by Chris <chris@stacksjs.com>)_
+
+## ✅ Tests
+
+- give the packing fixture the inspect entry ([08103d7](https://github.com/stacksjs/bun-query-builder/commit/08103d7)) _(by Chris <chris@stacksjs.com>)_
+
+## 🔧 Chores
+
+- release v0.6.19 ([d8b370a](https://github.com/stacksjs/bun-query-builder/commit/d8b370a)) _(by Chris <chris@stacksjs.com>)_
+
+## Contributors
+
+- _Chris <chris@stacksjs.com>_
+
 [Compare changes](https://github.com/stacksjs/bun-query-builder/compare/v0.6.17...v0.6.18)
 
 ## ✨ Features
